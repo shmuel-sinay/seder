@@ -1,0 +1,208 @@
+package il.songsorter.core
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+interface FileOps {
+    fun exists(path: String): Boolean
+    fun mkdirs(path: String): Boolean
+    fun move(src: String, dst: String): Boolean
+    fun copy(src: String, dst: String): Boolean
+    fun delete(path: String): Boolean
+    fun readText(path: String): String?
+    fun writeText(path: String, text: String): Boolean
+    fun rmdirIfEmpty(path: String): Boolean
+    /** כותב תגיות ל-MP3 ושומר גיבוי של התגית הישנה. */
+    fun writeTag(path: String, edit: TagEdit, backupPath: String): Boolean = false
+    fun restoreTag(path: String, backupPath: String): Boolean = false
+}
+
+/** מימוש על java.io.File. באנדרואיד 11 עובד עם הרשאת "גישה לכל הקבצים". */
+class JvmFileOps : FileOps {
+    override fun exists(path: String) = File(path).exists()
+    override fun mkdirs(path: String) = File(path).let { it.isDirectory || it.mkdirs() }
+    override fun move(src: String, dst: String): Boolean {
+        val s = File(src); val d = File(dst)
+        if (!s.exists() || d.exists()) return false
+        if (s.renameTo(d)) return true
+        // בין כרטיס SD לזיכרון פנימי: העתקה, אימות גודל ורק אז מחיקת המקור
+        return try {
+            s.copyTo(d, overwrite = false)
+            if (d.length() == s.length()) { d.setLastModified(s.lastModified()); s.delete() } else { d.delete(); false }
+        } catch (e: Exception) { d.delete(); false }
+    }
+    override fun copy(src: String, dst: String): Boolean = try {
+        val s = File(src); val d = File(dst)
+        if (!s.exists() || d.exists()) false else { s.copyTo(d, overwrite = false); d.setLastModified(s.lastModified()); d.length() == s.length() }
+    } catch (e: Exception) { false }
+    override fun delete(path: String) = File(path).delete()
+    override fun readText(path: String): String? = File(path).takeIf { it.isFile }?.readText(Charsets.UTF_8)
+    override fun writeText(path: String, text: String) = try { File(path).writeText(text, Charsets.UTF_8); true } catch (e: Exception) { false }
+    override fun rmdirIfEmpty(path: String): Boolean {
+        val f = File(path)
+        return f.isDirectory && (f.list()?.isEmpty() == true) && f.delete()
+    }
+    override fun writeTag(path: String, edit: TagEdit, backupPath: String) = try { Id3Writer.write(File(path), edit, File(backupPath)) } catch (e: Exception) { false }
+    override fun restoreTag(path: String, backupPath: String) = try { Id3Writer.restore(File(path), File(backupPath)) } catch (e: Exception) { false }
+}
+
+@Serializable enum class OpType { MKDIR, MOVE, COPY, WRITE, TAG }
+
+@Serializable
+data class JournalOp(
+    val type: OpType,
+    val path: String,
+    val to: String? = null,
+    val text: String? = null,
+    val prevText: String? = null,
+    val hadPrev: Boolean = false,
+) {
+    /** שורת JSON אחת לפעולה, לכתיבה מצטברת ליומן (שורד קריסה באמצע סידור). */
+    fun toJsonLine(): String = LINE.encodeToString(this)
+    companion object {
+        private val LINE = Json { ignoreUnknownKeys = true }
+        fun fromJsonLine(s: String): JournalOp = LINE.decodeFromString(s)
+    }
+}
+
+/** אילו תגיות לכתוב לקובץ אחרי העברה. null אם אין צורך. כותב רק לקבצי MP3 שהסידור שלהם אושר ושהזמר מזוהה. */
+object Tagging {
+    fun edit(item: PlanItem): TagEdit? {
+        val p = item.parsed
+        val t = p.track
+        if (t.extension != "mp3" || p.singers.isEmpty() || p.unrecognizedSinger) return null
+        if (item.bucket != Bucket.READY && item.bucket != Bucket.REVIEW) return null
+        val artist = p.singers.joinToString(" & ")
+        val artistDiffers = Text.key(t.tagArtist ?: "") != Text.key(artist)
+        val titleDiffers = t.tagTitle.isNullOrBlank() || Text.key(t.tagTitle) != Text.key(p.title)
+        if (!artistDiffers && !titleDiffers) return null
+        return TagEdit(title = if (titleDiffers) p.title else null, artist = if (artistDiffers) artist else null)
+    }
+}
+
+@Serializable
+data class Journal(val id: String, val createdAt: Long, val ops: List<JournalOp>) {
+    fun toJson(): String = JSON.encodeToString(this)
+    companion object {
+        private val JSON = Json { prettyPrint = false; ignoreUnknownKeys = true }
+        fun fromJson(s: String): Journal = JSON.decodeFromString(s)
+    }
+}
+
+data class ApplyResult(val journal: Journal, val moved: Int, val copied: Int, val failures: List<String>)
+data class RollbackResult(val restored: Int, val skipped: List<String>)
+
+class Executor(private val fs: FileOps, private val clock: () -> Long = { System.currentTimeMillis() }) {
+
+    private fun parent(p: String) = p.substringBeforeLast('/', "")
+
+    private fun uniqueOnDisk(path: String): String {
+        if (!fs.exists(path)) return path
+        val dir = parent(path); val name = path.substringAfterLast('/')
+        val stem = if ('.' in name) name.substringBeforeLast('.') else name
+        val ext = if ('.' in name) "." + name.substringAfterLast('.') else ""
+        var n = 2
+        while (fs.exists("$dir/$stem ($n)$ext")) n++
+        return "$dir/$stem ($n)$ext"
+    }
+
+    private fun ensureDir(dir: String, ops: MutableList<JournalOp>, onOp: (JournalOp) -> Unit): Boolean {
+        if (dir.isEmpty() || fs.exists(dir)) return true
+        val missing = ArrayList<String>()
+        var cur = dir
+        while (cur.isNotEmpty() && !fs.exists(cur)) { missing.add(cur); cur = parent(cur) }
+        for (d in missing.reversed()) {
+            if (!fs.mkdirs(d)) return false
+            val op = JournalOp(OpType.MKDIR, d)
+            ops.add(op); onOp(op)
+        }
+        return true
+    }
+
+    /**
+     * מבצע את התכנית. כל פעולה נרשמת ביומן מיד אחרי שהצליחה (דרך onOp), כך שגם אם האפליקציה
+     * נסגרת באמצע אפשר לשחזר. קבצים קיימים ביעד לא נדרסים: מתווספת סיומת (2).
+     */
+    fun apply(
+        plan: Plan,
+        journalId: String = "run-" + clock(),
+        onOp: (JournalOp) -> Unit = {},
+        onProgress: (Int, Int) -> Unit = { _, _ -> },
+        tagger: ((PlanItem) -> TagEdit?)? = null,
+        tagBackupDir: String? = null,
+    ): ApplyResult {
+        val ops = ArrayList<JournalOp>()
+        val failures = ArrayList<String>()
+        var moved = 0; var copied = 0; var tagSeq = 0
+        val work = plan.toMove
+        for ((i, item) in work.withIndex()) {
+            onProgress(i, work.size)
+            val target = item.targetPath ?: continue
+            if (!fs.exists(item.source)) { failures.add("המקור לא נמצא: ${item.source}"); continue }
+            if (!ensureDir(parent(target), ops, onOp)) { failures.add("לא ניתן ליצור תיקייה: ${parent(target)}"); continue }
+            val finalTarget = uniqueOnDisk(target)
+            if (!fs.move(item.source, finalTarget)) { failures.add("ההעברה נכשלה: ${item.source}"); continue }
+            val op = JournalOp(OpType.MOVE, item.source, finalTarget)
+            ops.add(op); onOp(op); moved++
+            val edit = if (tagger != null && tagBackupDir != null) tagger(item) else null
+            if (edit != null) {
+                val backup = "$tagBackupDir/$journalId-${tagSeq++}.id3"
+                if (fs.writeTag(finalTarget, edit, backup)) {
+                    val t = JournalOp(OpType.TAG, finalTarget, backup); ops.add(t); onOp(t)
+                } else failures.add("כתיבת תגיות נכשלה (הקובץ הועבר בלי שינוי תגיות): $finalTarget")
+            }
+            for (extra in item.extraCopies) {
+                if (!ensureDir(parent(extra), ops, onOp)) { failures.add("לא ניתן ליצור תיקייה: ${parent(extra)}"); continue }
+                val dst = uniqueOnDisk(extra)
+                if (fs.copy(finalTarget, dst)) {
+                    val c = JournalOp(OpType.COPY, finalTarget, dst); ops.add(c); onOp(c); copied++
+                } else failures.add("ההעתקה נכשלה: $dst")
+            }
+        }
+        for (pl in plan.playlists) {
+            if (!ensureDir(parent(pl.path), ops, onOp)) continue
+            val prev = fs.readText(pl.path)
+            val existing = prev?.lines()?.filter { it.isNotBlank() && !it.startsWith("#") }?.toSet() ?: emptySet()
+            val all = (existing + pl.lines).toList()
+            val text = "#EXTM3U\n" + all.joinToString("\n") + "\n"
+            if (fs.writeText(pl.path, text)) {
+                val op = JournalOp(OpType.WRITE, pl.path, text = text, prevText = prev, hadPrev = prev != null)
+                ops.add(op); onOp(op)
+            }
+        }
+        onProgress(work.size, work.size)
+        return ApplyResult(Journal(journalId, clock(), ops), moved, copied, failures)
+    }
+
+    /** מחזיר הכל למצב הקודם, בסדר הפוך. פעולה שאי אפשר להחזיר בבטחה מדולגת ומדווחת. */
+    fun rollback(journal: Journal): RollbackResult {
+        var restored = 0
+        val skipped = ArrayList<String>()
+        for (op in journal.ops.asReversed()) {
+            when (op.type) {
+                OpType.MOVE -> {
+                    val dst = op.to!!
+                    when {
+                        !fs.exists(dst) -> skipped.add("הקובץ כבר לא נמצא ב: $dst")
+                        fs.exists(op.path) -> skipped.add("כבר קיים קובץ במקור: ${op.path}")
+                        else -> {
+                            val dir = parent(op.path)
+                            if (dir.isNotEmpty() && !fs.exists(dir)) fs.mkdirs(dir)
+                            if (fs.move(dst, op.path)) restored++ else skipped.add("השחזור נכשל: $dst")
+                        }
+                    }
+                }
+                OpType.COPY -> { val dst = op.to!!; if (fs.exists(dst)) { if (fs.delete(dst)) restored++ else skipped.add("מחיקת עותק נכשלה: $dst") } }
+                OpType.WRITE -> {
+                    val ok = if (op.hadPrev) fs.writeText(op.path, op.prevText ?: "") else (!fs.exists(op.path) || fs.delete(op.path))
+                    if (ok) restored++ else skipped.add("שחזור רשימת השמעה נכשל: ${op.path}")
+                }
+                OpType.MKDIR -> fs.rmdirIfEmpty(op.path)
+                OpType.TAG -> if (fs.restoreTag(op.path, op.to!!)) restored++ else skipped.add("שחזור תגיות נכשל: ${op.path}")
+            }
+        }
+        return RollbackResult(restored, skipped)
+    }
+}

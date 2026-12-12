@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>דגמי עיצוב - מסדר שירים</title>
+<style>
+:root{--bg:#e9e7e2;--ink:#1d1d1b}
+@media (prefers-color-scheme:dark){:root{--bg:#232321;--ink:#eee}}
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px 48px;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Arial,sans-serif}
+h1{font-size:20px;margin:0 0 4px}
+p.lead{margin:0 0 24px;opacity:.75;font-size:14px}
+.row{display:flex;flex-wrap:wrap;gap:28px;justify-content:center}
+.col{width:340px}
+.col h2{font-size:15px;margin:0 0 4px}
+.col small{display:block;opacity:.7;margin-bottom:10px;font-size:12.5px;line-height:1.5}
+.phone{width:340px;height:640px;border:1px solid #0003;overflow:hidden;position:relative;display:flex;flex-direction:column}
+svg{width:20px;height:20px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.mir{transform:scaleX(-1)}
+
+/* ---------- A: Material 3 מאופק ---------- */
+.A{background:#f4f6f3;color:#1a1c19;font-size:14px}
+.A .top{padding:18px 16px 10px;background:#f4f6f3}
+.A .top b{font-size:22px;font-weight:600}
+.A .sum{display:flex;gap:8px;padding:0 16px 12px;flex-wrap:wrap}
+.A .chip{padding:6px 12px;border-radius:8px;background:#dfe7dc;font-size:12.5px}
+.A .chip.w{background:#f3e3b8}.A .chip.d{background:#d9e2ee}
+.A .list{flex:1;overflow:hidden;background:#fff;margin:0 12px;border-radius:16px 16px 0 0}
+.A .it{padding:12px 14px;border-bottom:1px solid #e3e6e1;display:flex;gap:10px;align-items:flex-start}
+.A .it .t{flex:1;min-width:0}
+.A .from{color:#5a6058;font-size:12.5px;direction:ltr;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.A .to{font-weight:600;margin-top:2px}
+.A .dot{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none}
+.A .bar{display:flex;gap:10px;padding:12px;background:#f4f6f3}
+.A .btn{flex:1;text-align:center;padding:13px 0;border-radius:24px;font-weight:600}
+.A .p{background:#2f6b4f;color:#fff}.A .s{background:#dfe7dc;color:#1f4a35}
+.A .nav{display:flex;border-top:1px solid #d5dad2;background:#eef1ec}
+.A .nav div{flex:1;text-align:center;padding:9px 0 8px;font-size:11.5px;display:flex;flex-direction:column;align-items:center;gap:2px}
+.A .nav .on{color:#2f6b4f;font-weight:700}
+
+/* ---------- B: קלאסי שטוח צפוף ---------- */
+.B{background:#fff;color:#000;font-size:13px;font-family:Arial,sans-serif}
+.B .top{background:#2b4a6f;color:#fff;padding:10px 12px;display:flex;justify-content:space-between;align-items:center}
+.B .top b{font-size:16px}
+.B .tabs{display:flex;background:#d8dde4;border-bottom:2px solid #2b4a6f}
+.B .tabs div{padding:8px 12px;border-left:1px solid #b9c1cc;font-size:12.5px}
+.B .tabs .on{background:#fff;font-weight:700}
+.B .stat{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid #b9c1cc;text-align:center}
+.B .stat div{padding:6px 2px;border-left:1px solid #d3d8df}
+.B .stat b{display:block;font-size:17px}
+.B table{border-collapse:collapse;width:100%}
+.B th{background:#eceff3;text-align:right;font-weight:700;padding:5px 6px;border-bottom:1px solid #b9c1cc;font-size:12px}
+.B td{padding:6px;border-bottom:1px solid #e1e5ea;vertical-align:top;font-size:12.5px}
+.B td.l{direction:ltr;text-align:right;color:#444;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.B .lo td{background:#fff4d6}.B .no td{background:#fde2e0}
+.B .foot{margin-top:auto;display:flex;gap:6px;padding:8px;background:#eceff3;border-top:1px solid #b9c1cc}
+.B .foot div{padding:9px 12px;border:1px solid #6b7a8c;background:#fff;flex:1;text-align:center;font-weight:700}
+.B .foot .pri{background:#2b4a6f;color:#fff;border-color:#2b4a6f}
+
+/* ---------- C: כהה, טיפוגרפי, ניגודיות גבוהה ---------- */
+.C{background:#141413;color:#f2efe6;font-size:14px}
+.C .top{padding:22px 18px 8px}
+.C .top .k{font-size:11px;letter-spacing:.12em;color:#e0a43a}
+.C .top b{display:block;font-size:30px;font-weight:300;line-height:1.1;margin-top:4px}
+.C .big{display:flex;gap:18px;padding:10px 18px 14px;border-bottom:1px solid #3a3a36}
+.C .big div{font-size:12px;color:#a8a69c}
+.C .big strong{display:block;font-size:26px;font-weight:300;color:#f2efe6}
+.C .big .w strong{color:#e0a43a}
+.C .list{flex:1;overflow:hidden}
+.C .grp{padding:10px 18px 4px;font-size:11.5px;color:#e0a43a;letter-spacing:.06em}
+.C .it{padding:8px 18px;display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid #262624}
+.C .it span:first-child{font-size:15px}
+.C .it span:last-child{font-size:11.5px;color:#8f8d84;direction:ltr;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+.C .act{display:flex;border-top:1px solid #3a3a36}
+.C .act div{flex:1;text-align:center;padding:16px 0;font-size:15px}
+.C .act .pri{background:#e0a43a;color:#141413;font-weight:700}
+</style>
+</head>
+<body>
+<h1>מסדר שירים - שלושה סגנונות לאותו מסך</h1>
+<p class="lead">מסך "תצוגה מקדימה לפני סידור": מקור, יעד, רמת ודאות. תבחר סגנון (או שילוב) ואני בונה לפיו את כל האפליקציה.</p>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h14V10"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="i-dup" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="1"/><path d="M16 8V4H4v12h4"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/></symbol>
+</svg>
+
+<div class="row">
+
+<div class="col">
+<h2>א. רגוע, Material 3</h2>
+<small>שורות רחבות, צבע ירוק מאופק, סרגל ניווט תחתון. מוכר ונעים, עובד טוב ביד אחת.</small>
+<div class="phone A">
+  <div class="top"><b>תצוגה מקדימה</b></div>
+  <div class="sum"><span class="chip">431 זוהו</span><span class="chip w">38 לבדיקה</span><span class="chip d">13 כפילויות</span></div>
+  <div class="list">
+    <div class="it"><span class="dot" style="background:#2f6b4f"></span><div class="t"><div class="from">Mordechai Ben David - Bracha.mp3</div><div class="to">מ / מרדכי בן דוד / ברכה</div></div></div>
+    <div class="it"><span class="dot" style="background:#2f6b4f"></span><div class="t"><div class="from">02 - Fried &amp; Shwekey - Hu Yisborach.mp3</div><div class="to">דואטים / פריד ושוואקי / הוא יתברך</div></div></div>
+    <div class="it"><span class="dot" style="background:#c9962b"></span><div class="t"><div class="from">נבחרת מקהלה - אחד.mp3</div><div class="to">לבדיקה: זמר לא ודאי (62%)</div></div></div>
+    <div class="it"><span class="dot" style="background:#4f7aa8"></span><div class="t"><div class="from">04_רחם_(חדש).mp3</div><div class="to">כפילות של "רחם" - נשמר 320kbps</div></div></div>
+    <div class="it"><span class="dot" style="background:#b3412f"></span><div class="t"><div class="from">track07.mp3</div><div class="to">לא ידוע - נדרשת החלטה</div></div></div>
+  </div>
+  <div class="bar"><div class="btn s">שמור כתכנית</div><div class="btn p">בצע סידור</div></div>
+  <div class="nav">
+    <div class="on"><svg><use href="#i-home"/></svg>סריקה</div>
+    <div><svg><use href="#i-eye"/></svg>תצוגה</div>
+    <div><svg><use href="#i-dup"/></svg>כפילויות</div>
+    <div><svg><use href="#i-undo"/></svg>שחזור</div>
+  </div>
+</div>
+</div>
+
+<div class="col">
+<h2>ב. קלאסי צפוף, טבלה</h2>
+<small>סגנון תוכנת שולחן עבודה: טבלה עם עמודות, כרטיסיות עליונות, הרבה שורות במסך אחד. מתאים למסכים קטנים ולמי שרוצה לראות הכל.</small>
+<div class="phone B">
+  <div class="top"><b>מסדר שירים</b><span>1,204 קבצים</span></div>
+  <div class="tabs"><div class="on">תצוגה מקדימה</div><div>כפילויות</div><div>החרגות</div><div>יומן</div></div>
+  <div class="stat"><div><b>431</b>זוהו</div><div><b>38</b>לבדיקה</div><div><b>13</b>כפילויות</div><div><b>4</b>לא ידוע</div></div>
+  <table>
+    <tr><th>מקור</th><th>יעד</th><th>%</th></tr>
+    <tr><td class="l">Bracha.mp3</td><td>מ/מרדכי בן דוד</td><td>98</td></tr>
+    <tr><td class="l">Hu Yisborach.mp3</td><td>דואטים/פריד ושוואקי</td><td>94</td></tr>
+    <tr class="lo"><td class="l">אחד.mp3</td><td>מקהלה? (לבדיקה)</td><td>62</td></tr>
+    <tr class="lo"><td class="l">04_רחם_(חדש).mp3</td><td>כפילות</td><td>91</td></tr>
+    <tr class="no"><td class="l">track07.mp3</td><td>לא ידוע</td><td>0</td></tr>
+    <tr><td class="l">Mi Adir.mp3</td><td>ד/דודו פישר</td><td>88</td></tr>
+  </table>
+  <div class="foot"><div>שחזור</div><div class="pri">בצע</div></div>
+</div>
+</div>
+
+<div class="col">
+<h2>ג. כהה, טיפוגרפי</h2>
+<small>רקע כהה, מספרים גדולים, שורות מקובצות לפי מצב, צבע הדגשה בודד (ענבר). חסכוני במסכי OLED ובשימוש בלילה.</small>
+<div class="phone C">
+  <div class="top"><span class="k">סריקה הסתיימה</span><b>1,204 קבצים<br>431 מסודרים</b></div>
+  <div class="big"><div>לבדיקה<strong class="w" style="color:#e0a43a">38</strong></div><div>כפילויות<strong>13</strong></div><div>לא ידוע<strong>4</strong></div></div>
+  <div class="list">
+    <div class="grp">מוכנים לסידור</div>
+    <div class="it"><span>מרדכי בן דוד / ברכה</span><span>Bracha.mp3</span></div>
+    <div class="it"><span>פריד ושוואקי / הוא יתברך</span><span>Hu Yisborach.mp3</span></div>
+    <div class="it"><span>דודו פישר / מי אדיר</span><span>Mi Adir.mp3</span></div>
+    <div class="grp">לבדיקה שלך</div>
+    <div class="it"><span>מקהלה? / אחד</span><span>אחד.mp3</span></div>
+    <div class="it"><span>כפילות: רחם</span><span>04_רחם_(חדש).mp3</span></div>
+    <div class="it"><span>לא ידוע</span><span>track07.mp3</span></div>
+  </div>
+  <div class="act"><div>שחזור</div><div class="pri">בצע סידור</div></div>
+</div>
+</div>
+
+</div>
+</body>
+</html>

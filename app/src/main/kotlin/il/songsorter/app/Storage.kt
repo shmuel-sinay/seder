@@ -1,0 +1,142 @@
+package il.songsorter.app
+
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import il.songsorter.core.AlbumMode
+import il.songsorter.core.DuetPolicy
+import il.songsorter.core.JournalOp
+import il.songsorter.core.LearnedEntry
+import il.songsorter.core.LearnedStore
+import il.songsorter.core.Naming
+import il.songsorter.core.OpType
+import il.songsorter.core.PlanSettings
+import il.songsorter.core.SingerDb
+import il.songsorter.core.UnknownPolicy
+import java.io.File
+
+data class AppSettings(
+    val sources: List<String> = emptyList(),
+    val destRoot: String = "",
+    val alpha: Boolean = true,
+    val albums: AlbumMode = AlbumMode.KEEP_FOLDERS,
+    val naming: Naming = Naming.TITLE,
+    val duets: DuetPolicy = DuetPolicy.PRIMARY_PLUS_PLAYLIST,
+    val separateByLength: Boolean = true,
+    val unknown: UnknownPolicy = UnknownPolicy.LEAVE,
+    val writeTags: Boolean = false,
+    val excluded: List<String> = emptyList(),
+    val theme: Int = 0,
+    val endpoint: String = "",
+    val wifiOnly: Boolean = true,
+) {
+    fun toPlanSettings() = PlanSettings(
+        destRoot = destRoot, alphaFolders = alpha, albums = albums, naming = naming,
+        duets = duets, separateByLength = separateByLength, unknown = unknown,
+    )
+}
+
+class Prefs(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    private inline fun <reified E : Enum<E>> enumOf(key: String, def: E): E =
+        runCatching { enumValueOf<E>(sp.getString(key, def.name) ?: def.name) }.getOrDefault(def)
+
+    fun load() = AppSettings(
+        sources = sp.getString("sources", "")!!.split('\n').filter { it.isNotBlank() },
+        destRoot = sp.getString("destRoot", "")!!,
+        alpha = sp.getBoolean("alpha", true),
+        albums = enumOf("albums", AlbumMode.KEEP_FOLDERS),
+        naming = enumOf("naming", Naming.TITLE),
+        duets = enumOf("duets", DuetPolicy.PRIMARY_PLUS_PLAYLIST),
+        separateByLength = sp.getBoolean("separateByLength", true),
+        unknown = enumOf("unknown", UnknownPolicy.LEAVE),
+        writeTags = sp.getBoolean("writeTags", false),
+        excluded = sp.getString("excluded", "")!!.split('\n').filter { it.isNotBlank() },
+        theme = sp.getInt("theme", 0),
+        endpoint = sp.getString("endpoint", "")!!,
+        wifiOnly = sp.getBoolean("wifiOnly", true),
+    )
+
+    fun save(s: AppSettings) {
+        sp.edit()
+            .putString("sources", s.sources.joinToString("\n"))
+            .putString("destRoot", s.destRoot)
+            .putBoolean("alpha", s.alpha)
+            .putString("albums", s.albums.name)
+            .putString("naming", s.naming.name)
+            .putString("duets", s.duets.name)
+            .putBoolean("separateByLength", s.separateByLength)
+            .putString("unknown", s.unknown.name)
+            .putBoolean("writeTags", s.writeTags)
+            .putString("excluded", s.excluded.joinToString("\n"))
+            .putInt("theme", s.theme)
+            .putString("endpoint", s.endpoint)
+            .putBoolean("wifiOnly", s.wifiOnly)
+            .apply()
+    }
+}
+
+object Roots {
+    /** אחסון פנימי וכרטיסי SD מחוברים. */
+    fun storageRoots(ctx: Context): List<String> {
+        val out = LinkedHashSet<String>()
+        out.add(Environment.getExternalStorageDirectory().path)
+        ctx.getExternalFilesDirs(null).forEach { f ->
+            val p = f?.path?.replace('\\', '/') ?: return@forEach
+            val i = p.indexOf("/Android/data")
+            if (i > 0) out.add(p.substring(0, i))
+        }
+        return out.toList()
+    }
+
+    fun hasAllFilesAccess(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
+}
+
+/** מאגר הזמרים: קובץ מצורף + מה שהמשתמש למד (נטען מחדש מ-learned.json בכל הפעלה). */
+class Library(private val ctx: Context) {
+    val db: SingerDb = SingerDb.fromCsv(ctx.assets.open("singers.csv").readBytes().toString(Charsets.UTF_8))
+    private val learnedFile = File(ctx.filesDir, "learned.json")
+    var learned: LearnedStore = if (learnedFile.isFile) LearnedStore.fromJson(learnedFile.readText()) else LearnedStore()
+        private set
+
+    init {
+        learned.entries.forEach { e ->
+            when (e.kind) {
+                LearnedEntry.Kind.NEW_SINGER -> db.addSinger(e.singer)
+                LearnedEntry.Kind.ALIAS -> db.addAlias(e.text, e.singer)
+                LearnedEntry.Kind.CORRECTION -> {}
+            }
+        }
+    }
+
+    fun update(store: LearnedStore) { learned = store; learnedFile.writeText(store.toJson()) }
+}
+
+data class JournalInfo(val id: String, val file: File, val createdAt: Long, val moves: Int, val copies: Int, val tags: Int, val rolledBack: Boolean)
+
+/** יומן פעולות מצטבר, שורה לכל פעולה, נכתב תוך כדי ריצה (שורד קריסה). */
+class JournalStore(ctx: Context) {
+    private val dir = File(ctx.filesDir, "journals").apply { mkdirs() }
+    val tagBackupDir: String = File(ctx.filesDir, "tagbackup").apply { mkdirs() }.path.replace('\\', '/')
+
+    fun fileFor(id: String) = File(dir, "$id.jsonl")
+
+    fun append(id: String, op: JournalOp) { fileFor(id).appendText(op.toJsonLine() + "\n") }
+
+    fun ops(file: File): List<JournalOp> =
+        file.readLines().filter { it.isNotBlank() }.mapNotNull { runCatching { JournalOp.fromJsonLine(it) }.getOrNull() }
+
+    fun list(): List<JournalInfo> = (dir.listFiles() ?: emptyArray())
+        .filter { it.name.endsWith(".jsonl") || it.name.endsWith(".rolledback") }
+        .map { f ->
+            val rolled = f.name.endsWith(".rolledback")
+            val id = f.name.removeSuffix(".jsonl").removeSuffix(".rolledback")
+            val ops = ops(f)
+            JournalInfo(id, f, id.substringAfterLast('-').toLongOrNull() ?: f.lastModified(),
+                ops.count { it.type == OpType.MOVE }, ops.count { it.type == OpType.COPY }, ops.count { it.type == OpType.TAG }, rolled)
+        }
+        .sortedByDescending { it.createdAt }
+
+    fun markRolledBack(info: JournalInfo) { info.file.renameTo(File(dir, info.id + ".rolledback")) }
+}

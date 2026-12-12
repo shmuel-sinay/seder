@@ -91,10 +91,11 @@ class RealWorldTest {
     }
 
     @Test fun shortFirstNameMustMatchExactlyNoFuzzyInsideNames() {
-        // "ארי" לא הופך ל"אבי" גם אם שאר השם זהה. שם בודד לא מוכר מול כותרת לא מנוחש, ולכן נשאר לא מזוהה (לבדיקה ידנית).
+        // "ארי" לא הופך ל"אבי" גם אם שאר השם זהה. הוא נשמר כשם חדש (שם פרטי מוכר מול כותרת), ברמת ודאות נמוכה.
         val r = p("ארי קראוס - ניגון")
         assertFalse("אבי קראוס" in r.singers, r.singers.toString())
-        assertTrue(r.singers.isEmpty())
+        assertEquals(listOf("ארי קראוס"), r.singers)
+        assertTrue(r.confidence <= 0.7)
         // אבל בתוך רשימה עם שם מוכר הוא נשמר כשם חדש, ולא מוחלף ב"אבי קראוס"
         val r2 = p("ארי קראוס, בנצי שטיין - ניגון")
         assertEquals(listOf("ארי קראוס", "בנצי שטיין"), r2.singers)
@@ -108,18 +109,18 @@ class RealWorldTest {
 
     @Test fun batchLearningResolvesUnknownNameSeenInTwoFiles() {
         val tracks = listOf(
-            TestData.track("/m/אלון מורגנשטרן, בנצי שטיין - ניגון א.mp3"),
-            TestData.track("/m/אלון מורגנשטרן, מוטי וייס - ניגון ב.mp3"),
-            TestData.track("/m/אלון מורגנשטרן - ניגון ג.mp3"),
+            TestData.track("/m/פלוני אלמוני, בנצי שטיין - ניגון א.mp3"),
+            TestData.track("/m/פלוני אלמוני, מוטי וייס - ניגון ב.mp3"),
+            TestData.track("/m/פלוני אלמוני - ניגון ג.mp3"),
         )
         val res = parser.parseAll(tracks)
-        assertEquals(listOf("אלון מורגנשטרן"), res[2].singers)
+        assertEquals(listOf("פלוני אלמוני"), res[2].singers)
         assertEquals("ניגון ג", res[2].title)
         assertTrue(res[2].confidence <= 0.7, "conf=${res[2].confidence}")
     }
 
     @Test fun nameSeenOnceIsNotLearned() {
-        val res = parser.parseAll(listOf(TestData.track("/m/אלון מורגנשטרן - ניגון.mp3")))
+        val res = parser.parseAll(listOf(TestData.track("/m/פלוני אלמוני - ניגון.mp3")))
         assertTrue(res[0].singers.isEmpty())
     }
 
@@ -133,5 +134,25 @@ class RealWorldTest {
         val r = p("Mordechai Ben David - ברכה")
         assertEquals(listOf("מרדכי בן דוד"), r.singers)
         assertEquals("ברכה", r.title)
+    }
+
+    @Test fun unknownSingerPickedByFirstNameAndTitleWords() {
+        // אף אחד מהחלקים לא במאגר: "דודי" שם פרטי מוכר, ו"מחרוזת" היא מילת כותרת
+        val r = p("דודי כהנוביץ - מחרוזת משה גולדמן")
+        assertEquals(listOf("דודי כהנוביץ"), r.singers)
+        assertEquals("מחרוזת משה גולדמן", r.title)
+        assertTrue(r.unrecognizedSinger)
+        assertTrue(r.confidence <= 0.7, "conf=${r.confidence}")
+    }
+
+    @Test fun twoTitleLikePartsAreNotGuessed() {
+        assertTrue(p("קבלת שבת - ימים הנוראים").singers.isEmpty())
+        assertTrue(p("ניגון חסידי - שיר לשבת").singers.isEmpty())
+    }
+
+    @Test fun threePartsPickTheOnlyNameLikePart() {
+        val r = p("מוטי שטרנברג - מחרוזת קבלת שבת - קרליבך")
+        assertEquals(listOf("מוטי שטרנברג"), r.singers)
+        assertEquals("מחרוזת קבלת שבת - קרליבך", r.title)
     }
 }

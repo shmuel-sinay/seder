@@ -32,6 +32,26 @@ class NameAnalyzer(private val db: SingerDb) {
 
     private fun hasHebrew(s: String) = Text.hebrewCount(s) > 0
 
+    // מילות יחס, כינויים ומילות כותרת נפוצות: מילה כזו בחלק מעידה שהוא כותרת ולא שם זמר
+    private val titleWords = setOf(
+        "של", "את", "על", "אל", "מן", "עם", "כי", "אם", "לא", "גם", "רק", "כל", "עוד", "הוא", "היא", "אני", "אתה", "אנחנו", "זה", "זו",
+        "מחרוזת", "שיר", "ניגון", "מזמור", "תפילה", "ברכה", "לכבוד", "מתוך", "קבלת", "קומזיץ", "הלל", "ריקוד", "סליחות", "הכנה", "בביצוע",
+    )
+
+    /**
+     * ציון "דמיון לשם זמר" לחלק: שתיים-שלוש מילים, מילה ראשונה שהיא שם פרטי של זמר במאגר, בלי מילות כותרת ובלי ספרות.
+     * משמש רק כשאין התאמה במאגר: מכריע איזה חלק ב"שמאל - ימין" הוא הזמר, ורק אם ההפרש ברור.
+     */
+    private fun singerLikeness(part: String): Int {
+        val toks = part.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+        if (toks.isEmpty() || toks.size > 4) return -5
+        var score = when (toks.size) { 2, 3 -> 2; 1 -> 0; else -> -2 }
+        if (db.isFirstName(toks[0])) score += 3
+        if (toks.any { it.trim('"', '\'', ',') in titleWords }) score -= 4
+        if (toks.any { t -> t.any(Char::isDigit) }) score -= 3
+        return score
+    }
+
     /** מפרק חלק עברי לשני חלקים: העברית, והרצפים הלועזיים שבתוכו. */
     private fun splitLatinRuns(p: String): Pair<String, String> {
         val lat = latinRun.findAll(p).map { it.value.trim() }.filter { it.count(Char::isLetter) >= 2 }.toList()
@@ -198,6 +218,16 @@ class NameAnalyzer(private val db: SingerDb) {
                     val rest = main.filterIndexed { j, _ -> j != i }
                     return NameResult(ch, rest.joinToString(" - "), NameSource.UNKNOWN_LIST, hasNew = true, aux = auxText)
                 }
+            }
+        }
+        // רשימה מבנית לא הצליחה: מנסים לזהות את חלק הזמר לפי דמיון לשם (רק אם יש חלק אחד ברור)
+        if (main.size >= 2) {
+            val scored = main.map { it to singerLikeness(it) }.sortedByDescending { it.second }
+            val best = scored[0]
+            val second = scored[1]
+            if (best.second >= 4 && best.second - second.second >= 3 && looksLikeName(best.first)) {
+                val rest = main.filter { it != best.first }
+                return NameResult(listOf(best.first), rest.joinToString(" - "), NameSource.UNKNOWN_LIST, hasNew = true, aux = auxText)
             }
         }
         return NameResult(emptyList(), main.joinToString(" - "), NameSource.NONE, aux = auxText)

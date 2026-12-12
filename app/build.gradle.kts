@@ -60,6 +60,8 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = shared ?: signingConfigs.getByName("debug")
             (project.findProperty("appIdSuffix") as String?)?.let { applicationIdSuffix = it }
+            // לבדיקות על מכשיר בלבד: מאפשר run-as כדי להגדיר העדפות בלי לנווט במסך (-Pdebuggable=true)
+            if (project.findProperty("debuggable") == "true") isDebuggable = true
         }
     }
     lint { abortOnError = false }

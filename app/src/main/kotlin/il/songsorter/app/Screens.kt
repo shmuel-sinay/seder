@@ -437,7 +437,7 @@ private fun PlanRow(item: PlanItem, destRoot: String, selecting: Boolean, select
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            val title = if (item.bucket == Bucket.UNKNOWN && item.parsed.singers.isEmpty()) iso(item.parsed.track.fileName) else iso(item.parsed.title)
+            val title = if (item.bucket == Bucket.UNKNOWN && item.parsed.singers.isEmpty()) iso(item.parsed.track.stem) else iso(item.parsed.title)
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val who = if (item.parsed.singers.isNotEmpty()) item.parsed.singers.joinToString(" ו") else "זמר לא מזוהה"
             Text(iso("$who  ·  מקור: ${item.parsed.track.folderName.ifEmpty { "/" }}"), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)

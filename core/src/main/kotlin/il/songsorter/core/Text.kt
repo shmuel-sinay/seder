@@ -18,6 +18,23 @@ object Text {
 
     fun stripNiqqud(s: String) = s.replace(NIQQUD, "")
 
+    /**
+     * שמות קבצים מכילים לא פעם רווח קשיח (NBSP) וסימוני כיוון בלתי נראים. \\s ב-Java לא תופס NBSP,
+     * ולכן מילים נדבקות זו לזו. כאן כל סוגי הרווח הופכים לרווח רגיל, ותווי עיצוב בלתי נראים נמחקים.
+     */
+    fun normalizeSpaces(s: String): String {
+        val sb = StringBuilder(s.length)
+        for (c in s) {
+            val t = Character.getType(c)
+            when {
+                t == Character.FORMAT.toInt() -> {}
+                t == Character.SPACE_SEPARATOR.toInt() || c == '\t' -> sb.append(' ')
+                else -> sb.append(c)
+            }
+        }
+        return sb.toString()
+    }
+
     private fun foldFinals(c: Char) = when (c) {
         'ך' -> 'כ'; 'ם' -> 'מ'; 'ן' -> 'נ'
         'ף' -> 'פ'; 'ץ' -> 'צ'; else -> c
@@ -25,7 +42,7 @@ object Text {
 
     /** מפתח השוואה: בלי ניקוד, גרשיים, אותיות סופיות, כפל ו'/י', רווחים אחידים, אותיות קטנות. */
     fun key(s: String): String {
-        val noMarks = stripNiqqud(s).replace(QUOTES, "")
+        val noMarks = stripNiqqud(normalizeSpaces(s)).replace(QUOTES, "")
         val folded = buildString(noMarks.length) { noMarks.forEach { append(foldFinals(it)) } }
         return folded
             .lowercase()

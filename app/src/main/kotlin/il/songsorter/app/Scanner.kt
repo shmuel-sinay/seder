@@ -4,6 +4,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaCodec
 import android.media.MediaMetadataRetriever
+import il.songsorter.core.Acoustic
 import il.songsorter.core.AudioFeatures
 import il.songsorter.core.Bpm
 import il.songsorter.core.Exclusions
@@ -90,11 +91,16 @@ object Scanner {
     }
 }
 
-/** פענוח קטע מהשיר ל-PCM מונו בקצב נמוך, והערכת קצב ואנרגיה. הכל על המכשיר, בלי רשת. */
+/** פענוח קטע מהשיר ל-PCM מונו בקצב נמוך. הכל על המכשיר, בלי רשת. משמש לניתוח קצב ולהתאמה אקוסטית. */
 object MoodAnalyzer {
     private const val TARGET_RATE = 11025
 
-    fun analyze(path: String, startSec: Int = 20, seconds: Int = 40): AudioFeatures? {
+    class Decoded(val samples: FloatArray, val rate: Int)
+
+    /** חלון קצר (20 שניות) ומגבלת זמן קשיחה לכל קובץ, כדי שקובץ פגום לא יתקע סריקה של אלפי שירים. */
+    private const val MAX_MS_PER_FILE = 4_000L
+
+    fun decode(path: String, startSec: Int = 25, seconds: Int = 20): Decoded? {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
         return try {
@@ -116,7 +122,7 @@ object MoodAnalyzer {
             var n = 0
             var acc = 0f; var accN = 0
             var inputDone = false; var outputDone = false
-            val deadline = System.currentTimeMillis() + 15_000
+            val deadline = System.currentTimeMillis() + MAX_MS_PER_FILE
             while (!outputDone && n < out.size && System.currentTimeMillis() < deadline) {
                 if (!inputDone) {
                     val i = codec.dequeueInputBuffer(5_000)
@@ -145,10 +151,13 @@ object MoodAnalyzer {
                     sr = nf.getInteger(MediaFormat.KEY_SAMPLE_RATE); ch = nf.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 }
             }
-            val effectiveRate = sr / block
-            Bpm.analyze(out.copyOf(n), effectiveRate)
+            Decoded(out.copyOf(n), sr / block)
         } catch (e: Exception) { null } finally {
             runCatching { codec?.stop() }; runCatching { codec?.release() }; runCatching { ex.release() }
         }
     }
+
+    fun analyze(path: String): AudioFeatures? = decode(path)?.let { Bpm.analyze(it.samples, it.rate) }
+
+    fun signature(path: String): FloatArray? = decode(path)?.let { Acoustic.signature(it.samples) }?.takeIf { it.isNotEmpty() }
 }

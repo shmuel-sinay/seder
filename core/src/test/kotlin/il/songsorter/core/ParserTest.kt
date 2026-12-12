@@ -130,6 +130,13 @@ class SongParserTest {
     @Test fun latinFilename() {
         val p = parser.parse(TestData.track("/m/Mordechai Ben David - Bracha.mp3"))
         assertEquals(listOf("מרדכי בן דוד"), p.singers)
+        assertEquals("Bracha", p.title)
+    }
+
+    @Test fun latinTitleFirstThenSinger() {
+        val p = parser.parse(TestData.track("/m/Mi Adir - Mordechai Ben David.mp3"))
+        assertEquals(listOf("מרדכי בן דוד"), p.singers)
+        assertEquals("Mi Adir", p.title)
     }
 
     @Test fun folderContextFillsUnresolvedFiles() {

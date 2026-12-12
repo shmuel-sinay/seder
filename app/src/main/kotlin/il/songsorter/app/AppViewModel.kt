@@ -1,39 +1,47 @@
 package il.songsorter.app
 
 import android.app.Application
+import android.media.MediaPlayer
 import android.media.MediaScannerConnection
+import android.os.StatFs
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import il.songsorter.core.Acoustic
+import il.songsorter.core.ApplyResult
 import il.songsorter.core.Bpm
 import il.songsorter.core.Bucket
 import il.songsorter.core.ContributionPack
 import il.songsorter.core.Exclusions
 import il.songsorter.core.Executor
+import il.songsorter.core.Journal
 import il.songsorter.core.JvmFileOps
 import il.songsorter.core.LearnedEntry
 import il.songsorter.core.Mood
-import il.songsorter.core.OpType
 import il.songsorter.core.Packs
 import il.songsorter.core.ParsedTrack
 import il.songsorter.core.Plan
 import il.songsorter.core.Planner
+import il.songsorter.core.Report
 import il.songsorter.core.SongParser
 import il.songsorter.core.Tagging
 import il.songsorter.core.TrackInfo
+import il.songsorter.core.spaceNeededByVolume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.DateFormat
+import java.util.Date
 
 sealed interface Busy {
     data object None : Busy
     data class Scanning(val done: Int, val total: Int) : Busy
     data class Applying(val done: Int, val total: Int) : Busy
-    data class Analyzing(val done: Int, val total: Int) : Busy
+    data class Analyzing(val label: String, val done: Int, val total: Int) : Busy
     data object Planning : Busy
 }
 
@@ -48,12 +56,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var plan by mutableStateOf<Plan?>(null)
         private set
+    var lastResult by mutableStateOf<ApplyResult?>(null)
+        private set
     var message by mutableStateOf<String?>(null)
     var history by mutableStateOf(journals.list())
         private set
     var learned by mutableStateOf(library.learned)
         private set
     var hasAccess by mutableStateOf(Roots.hasAllFilesAccess())
+        private set
+    var playing by mutableStateOf<String?>(null)
         private set
     val roots: List<String> = Roots.storageRoots(app)
 
@@ -63,6 +75,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val approvals = HashSet<String>()
     private val rejections = HashSet<String>()
     private var job: Job? = null
+    private var player: MediaPlayer? = null
 
     init {
         if (settings.sources.isEmpty() && roots.isNotEmpty()) update { it.copy(sources = listOf(roots.first() + "/Music"), destRoot = roots.first() + "/Music") }
@@ -73,68 +86,91 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun update(f: (AppSettings) -> AppSettings) {
         settings = f(settings)
         prefs.save(settings)
-        if (parsed.isNotEmpty()) replan()
+        if (parsed.isNotEmpty()) viewModelScope.launch { buildPlan() }
     }
 
-    val scannedCount: Int get() = tracks.size
+    fun freeBytes(root: String): Long = runCatching { StatFs(root).availableBytes }.getOrDefault(-1L)
+
+    /** אזהרה אם בכרטיס/זיכרון היעד אין מספיק מקום להעתקות והעברות בין אחסונים. */
+    fun spaceWarning(): String? {
+        val p = plan ?: return null
+        for ((vol, need) in p.spaceNeededByVolume()) {
+            val free = freeBytes(vol)
+            if (free in 0 until (need * 1.05).toLong()) return "אין מספיק מקום פנוי ב-$vol: נדרשים ${mb(need)} ויש ${mb(free)}"
+        }
+        return null
+    }
+
+    private fun mb(b: Long) = "%.0f MB".format(b / 1_048_576.0)
 
     // ---------- סריקה ----------
 
     fun scan() {
         if (busy != Busy.None) return
+        stopPlayback()
         job = viewModelScope.launch {
+            lastResult = null
             busy = Busy.Scanning(0, 0)
             val ex = Exclusions(settings.excluded.toSet())
-            val result = Scanner.scan(settings.sources, ex) { d, t -> busy = Busy.Scanning(d, t) }
-            tracks = result
+            tracks = Scanner.scan(settings.sources, ex) { d, t -> busy = Busy.Scanning(d, t) }
             overrides.clear(); approvals.clear(); rejections.clear()
             busy = Busy.Planning
             parsed = withContext(Dispatchers.Default) { SongParser(library.db).parseAll(tracks) }
-            replan()
-            message = if (result.isEmpty()) "לא נמצאו קבצי שמע בתיקיות שנבחרו" else "נסרקו ${result.size} קבצים"
+            buildPlan()
+            busy = Busy.None
+            if (tracks.isEmpty()) message = "לא נמצאו קבצי שמע בתיקיות שנבחרו"
+            else if (settings.autoMode) apply()
         }
     }
 
-    private fun replan() {
-        viewModelScope.launch {
-            val p = withContext(Dispatchers.Default) {
-                Planner.plan(parsed, settings.toPlanSettings(), approvals, rejections)
-            }
-            plan = p
-            busy = Busy.None
-        }
+    private suspend fun buildPlan() {
+        plan = withContext(Dispatchers.Default) { Planner.plan(parsed, settings.toPlanSettings(), approvals, rejections) }
     }
 
     // ---------- תיקונים ידניים ----------
 
-    fun setApproved(path: String, approved: Boolean) {
-        if (approved) { approvals.add(path); rejections.remove(path) } else { rejections.add(path); approvals.remove(path) }
-        replan()
+    fun setApproved(path: String, approved: Boolean) = setApprovedBulk(listOf(path), approved)
+
+    fun setApprovedBulk(paths: Collection<String>, approved: Boolean) {
+        paths.forEach { if (approved) { approvals.add(it); rejections.remove(it) } else { rejections.add(it); approvals.remove(it) } }
+        if (approved) learnNewNames(paths.toSet())
+        viewModelScope.launch { buildPlan() }
     }
 
-    fun approveAll(bucket: Bucket, approve: Boolean) {
-        plan?.items?.filter { it.bucket == bucket && !it.inPlace || it.bucket == bucket && it.targetPath != null }?.forEach {
-            if (approve) { approvals.add(it.source); rejections.remove(it.source) } else { rejections.add(it.source); approvals.remove(it.source) }
+    /** אישור קובץ שמכיל שם זמר שלא במאגר מוסיף את השם למאגר שלך, כדי שהקבצים הבאים של אותו זמר יזוהו מיד. */
+    private fun learnNewNames(paths: Set<String>) {
+        var store = library.learned
+        var changed = false
+        for (p in parsed) {
+            if (p.track.path !in paths) continue
+            for (name in p.newNames) if (library.db.lookup(name) == null) { store = store.learn(library.db, null, null, name); changed = true }
         }
-        replan()
+        if (changed) { library.update(store); learned = store }
     }
 
-    /** המשתמש בחר זמר/ים לקובץ. הבחירה נשמרת, המאגר המקומי לומד אותה, והתכנית נבנית מחדש. */
-    fun assignSingers(path: String, singers: List<String>) {
-        val item = parsed.firstOrNull { it.track.path == path } ?: return
+    fun assignSingers(path: String, singers: List<String>) = assignSingersBulk(listOf(path), singers)
+
+    /** המשתמש בחר זמר/ים לקבצים. הבחירה נשמרת, המאגר המקומי לומד אותה, והתכנית נבנית מחדש. */
+    fun assignSingersBulk(paths: Collection<String>, singers: List<String>) {
         val clean = singers.map { it.trim() }.filter { it.isNotEmpty() }
         if (clean.isEmpty()) return
         val canon = clean.map { library.db.lookup(it) ?: it }
-        overrides[path] = canon
-        approvals.add(path); rejections.remove(path)
+        val parser = SongParser(library.db)
         var store = library.learned
-        val rawFromTag = if (item.unrecognizedSinger) item.singers.firstOrNull() else null
-        clean.forEachIndexed { i, s ->
-            store = store.learn(library.db, fileText = if (i == 0) SongParser(library.db).cleanName(item.track.stem) else null, rawName = if (i == 0) rawFromTag else null, singer = s)
+        val set = paths.toSet()
+        for (path in set) {
+            val item = parsed.firstOrNull { it.track.path == path } ?: continue
+            overrides[path] = canon
+            approvals.add(path); rejections.remove(path)
+            val rawFromTag = if (item.unrecognizedSinger) item.singers.firstOrNull() else null
+            clean.forEachIndexed { i, s ->
+                store = store.learn(library.db, fileText = if (i == 0) parser.cleanName(item.track.stem) else null, rawName = if (i == 0) rawFromTag else null, singer = s)
+            }
         }
         library.update(store); learned = store
-        parsed = parsed.map { if (it.track.path == path) SongParser(library.db).parse(it.track, canon) else it }
-        replan()
+        val p2 = SongParser(library.db)
+        parsed = parsed.map { if (it.track.path in set) p2.parse(it.track, canon) else it }
+        viewModelScope.launch { buildPlan() }
     }
 
     // ---------- ביצוע ושחזור ----------
@@ -142,12 +178,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun apply() {
         val p = plan ?: return
         if (busy != Busy.None || p.toMove.isEmpty() && p.playlists.isEmpty()) return
+        stopPlayback()
         job = viewModelScope.launch {
             busy = Busy.Applying(0, p.toMove.size)
             val id = "run-" + System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
-                val ex = Executor(JvmFileOps())
-                val r = ex.apply(
+                val r = Executor(JvmFileOps()).apply(
                     p, journalId = id,
                     onOp = { journals.append(id, it) },
                     onProgress = { d, t -> busy = Busy.Applying(d, t) },
@@ -158,16 +194,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 r
             }
             history = journals.list()
-            message = buildString {
-                append("הועברו ${result.moved} קבצים")
-                if (result.copied > 0) append(", הועתקו ${result.copied}")
-                if (result.failures.isNotEmpty()) append(". ${result.failures.size} פעולות נכשלו: ${result.failures.first()}")
-                append(". אפשר לבטל בלשונית שחזור.")
-            }
+            lastReportPlan = p
+            lastResult = result
             plan = null; parsed = emptyList(); tracks = emptyList()
             busy = Busy.None
         }
     }
+
+    private var lastReportPlan: Plan? = null
+
+    fun dismissResult() { lastResult = null }
+
+    /** חזרה להגדרה בלי לבצע כלום. */
+    fun discardPlan() { stopPlayback(); plan = null; parsed = emptyList(); tracks = emptyList(); overrides.clear(); approvals.clear(); rejections.clear() }
 
     fun rollback(info: JournalInfo) {
         if (busy != Busy.None) return
@@ -175,17 +214,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             busy = Busy.Applying(0, 0)
             val res = withContext(Dispatchers.IO) {
                 val ops = journals.ops(info.file)
-                val r = Executor(JvmFileOps()).rollback(il.songsorter.core.Journal(info.id, info.createdAt, ops))
+                val r = Executor(JvmFileOps()).rollback(Journal(info.id, info.createdAt, ops))
                 rescan(ops.flatMap { listOfNotNull(it.path, it.to) })
                 r
             }
             if (res.skipped.isEmpty()) journals.markRolledBack(info)
             history = journals.list()
             message = "שוחזרו ${res.restored} פעולות" + if (res.skipped.isNotEmpty()) ". ${res.skipped.size} דולגו: ${res.skipped.first()}" else ""
+            lastResult = null
             plan = null; parsed = emptyList(); tracks = emptyList()
             busy = Busy.None
         }
     }
+
+    /** מוחק תיקיות ריקות בתיקיות המקור והיעד. נרשם ביומן וניתן לביטול. */
+    fun cleanEmptyFolders() {
+        if (busy != Busy.None) return
+        job = viewModelScope.launch {
+            busy = Busy.Applying(0, 0)
+            val id = "clean-" + System.currentTimeMillis()
+            val n = withContext(Dispatchers.IO) {
+                val ex = Exclusions(settings.excluded.toSet())
+                val j = Executor(JvmFileOps()).cleanEmptyDirs(
+                    (settings.sources + settings.destRoot).filter { it.isNotBlank() }.distinct(),
+                    protectedName = ex::isExcludedDirName, journalId = id, onOp = { journals.append(id, it) },
+                )
+                j.ops.size
+            }
+            history = journals.list()
+            message = if (n == 0) "אין תיקיות ריקות" else "נמחקו $n תיקיות ריקות. אפשר לבטל בלשונית שחזור."
+            busy = Busy.None
+        }
+    }
+
+    fun exportReport(): String? = runCatching {
+        val p = lastReportPlan ?: plan ?: return null
+        val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).path).apply { mkdirs() }
+        val f = File(dir, "songsorter-report-${System.currentTimeMillis()}.txt")
+        f.writeText(Report.build(p, lastResult, DateFormat.getDateTimeInstance().format(Date())))
+        f.path
+    }.getOrNull()
 
     /** מרענן את מאגר המדיה של אנדרואיד כדי שנגנים יראו מיד את המיקומים החדשים ולא יחזיקו קבצים ישנים. */
     private fun rescan(paths: List<String>) {
@@ -193,33 +261,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (files.isNotEmpty()) MediaScannerConnection.scanFile(getApplication(), files, null, null)
     }
 
-    // ---------- ניתוח קצב ורשימות מצב רוח ----------
+    // ---------- נגן תצוגה מקדימה ----------
+
+    fun togglePlay(path: String) {
+        if (playing == path) { stopPlayback(); return }
+        stopPlayback()
+        runCatching {
+            player = MediaPlayer().apply {
+                setDataSource(path); prepare(); start()
+                setOnCompletionListener { stopPlayback() }
+            }
+            playing = path
+        }.onFailure { message = "לא ניתן לנגן את הקובץ" }
+    }
+
+    fun stopPlayback() { runCatching { player?.release() }; player = null; playing = null }
+
+    override fun onCleared() { stopPlayback() }
+
+    // ---------- ניתוח קצב והתאמה אקוסטית ----------
 
     fun analyzeMoods() {
         val src = parsed.filter { it.singers.isNotEmpty() }.map { it.track }
         if (src.isEmpty() || busy != Busy.None) { message = "קודם לסרוק קבצים"; return }
         job = viewModelScope.launch {
-            busy = Busy.Analyzing(0, src.size)
             val dest = settings.destRoot.trimEnd('/') + "/רשימות השמעה"
             val lists = withContext(Dispatchers.Default) {
                 val m = HashMap<Mood, MutableList<String>>()
                 src.forEachIndexed { i, t ->
-                    busy = Busy.Analyzing(i, src.size)
-                    val f = MoodAnalyzer.analyze(t.path)
-                    val mood = f?.let { Bpm.mood(it) }
+                    busy = Busy.Analyzing("מנתח קצב", i, src.size)
+                    val mood = MoodAnalyzer.analyze(t.path)?.let { Bpm.mood(it) }
                     if (mood != null) m.getOrPut(mood) { ArrayList() }.add(t.path)
                 }
                 m
             }
             withContext(Dispatchers.IO) {
                 File(dest).mkdirs()
-                lists.forEach { (mood, paths) ->
-                    val text = "#EXTM3U\n" + paths.joinToString("\n") + "\n"
-                    File(dest, "${mood.label}.m3u8").writeText(text)
-                }
+                lists.forEach { (mood, paths) -> File(dest, "${mood.label}.m3u8").writeText("#EXTM3U\n" + paths.joinToString("\n") + "\n") }
             }
             busy = Busy.None
             message = "נוצרו ${lists.size} רשימות השמעה ב: $dest"
+        }
+    }
+
+    /** קבצים בלי שם (AUD-xxxx) מושווים אקוסטית לשירים מזוהים באותו משך. ההצעות מגיעות רק ל"לבדיקה". */
+    fun matchUnknownsAcoustically() {
+        if (busy != Busy.None) return
+        val unknown = parsed.filter { it.singers.isEmpty() && it.track.durationSec != null }
+        val known = parsed.filter { it.singers.isNotEmpty() && it.confidence >= 0.8 && it.track.durationSec != null }
+        if (unknown.isEmpty()) { message = "אין קבצים לא מזוהים"; return }
+        job = viewModelScope.launch {
+            val found = HashMap<String, List<String>>()
+            withContext(Dispatchers.Default) {
+                val sigCache = HashMap<String, FloatArray?>()
+                unknown.forEachIndexed { i, u ->
+                    busy = Busy.Analyzing("משווה אקוסטית", i, unknown.size)
+                    val d = u.track.durationSec!!
+                    val near = known.filter { kotlin.math.abs(it.track.durationSec!! - d) <= 3.5 }.take(12)
+                    if (near.isEmpty()) return@forEachIndexed
+                    val us = MoodAnalyzer.signature(u.track.path) ?: return@forEachIndexed
+                    val cands = near.mapNotNull { k -> sigCache.getOrPut(k.track.path) { MoodAnalyzer.signature(k.track.path) }?.let { k to it } }
+                    Acoustic.best(u, us, cands)?.let { found[u.track.path] = it.known.singers }
+                }
+            }
+            val parser = SongParser(library.db)
+            parsed = parsed.map { p -> found[p.track.path]?.let { parser.parse(p.track, acousticSingers = it) } ?: p }
+            buildPlan()
+            busy = Busy.None
+            message = if (found.isEmpty()) "לא נמצאו התאמות" else "נמצאו ${found.size} התאמות. הן מופיעות ב'לבדיקה'."
         }
     }
 
@@ -239,8 +348,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun importPack(file: File): String = runCatching {
         val pack = ContributionPack.fromJson(file.readText())
-        val n = Packs.apply(library.db, pack)
-        "יובאו $n רשומות למאגר הזמרים"
+        "יובאו ${Packs.apply(library.db, pack)} רשומות למאגר הזמרים"
     }.getOrElse { "הקובץ לא תקין: ${it.message}" }
 
     fun upload(pack: ContributionPack) {
@@ -251,4 +359,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             message = r.message
         }
     }
+
+    val unknownCount: Int get() = plan?.count(Bucket.UNKNOWN) ?: 0
 }

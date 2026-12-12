@@ -1,19 +1,28 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package il.songsorter.app
 
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,7 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -33,47 +44,56 @@ import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
-private enum class Tab(val label: String) { SCAN("סריקה"), PREVIEW("תצוגה"), HISTORY("שחזור"), COMMUNITY("קהילה"), SETTINGS("הגדרות") }
+private enum class Tab(val label: String, val icon: ImageVector) {
+    SORT("סידור", Icons.Default.Tune), UNDO("שחזור", Icons.Default.History), MORE("עוד", Icons.Default.MoreHoriz)
+}
+
+/** מבודד כיוון: שם קובץ כמו "01.mp3" או נתיב מעורב לא יתהפך בתוך טקסט RTL. */
+private fun iso(t: String) = "⁨$t⁩"
 
 private fun bucketColor(b: Bucket) = when (b) {
     Bucket.READY -> StatusColors.ready; Bucket.REVIEW -> StatusColors.review
     Bucket.UNKNOWN -> StatusColors.unknown; Bucket.DUPLICATE -> StatusColors.duplicate
 }
 
+private fun gb(bytes: Long) = if (bytes < 0) "" else "פנוי: ⁦%.1f GB⁩".format(bytes / 1_073_741_824.0)
+
+// ------------------------------------------------------------------ מסגרת
+
 @Composable
 fun App(vm: AppViewModel) {
-    var tab by remember { mutableStateOf(Tab.SCAN) }
+    var tab by remember { mutableStateOf(Tab.SORT) }
     val snack = remember { SnackbarHostState() }
     val msg = vm.message
     LaunchedEffect(msg) { if (msg != null) { snack.showSnackbar(msg, duration = SnackbarDuration.Long); vm.message = null } }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refreshAccess() }
-    LaunchedEffect(vm.plan) { if (vm.plan != null && tab == Tab.SCAN) tab = Tab.PREVIEW }
+    BackHandler(enabled = vm.busy != Busy.None) { /* לא יוצאים באמצע פעולה */ }
+    val inPreview = tab == Tab.SORT && vm.plan != null && vm.lastResult == null
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snack) },
         bottomBar = {
-            NavigationBar {
+            if (!inPreview) NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
-                        selected = tab == t, onClick = { tab = t }, label = { Text(t.label, fontSize = 11.sp) },
-                        icon = {
-                            Icon(when (t) {
-                                Tab.SCAN -> Icons.Default.Home; Tab.PREVIEW -> Icons.Default.List; Tab.HISTORY -> Icons.Default.Refresh
-                                Tab.COMMUNITY -> Icons.Default.Share; Tab.SETTINGS -> Icons.Default.Settings
-                            }, null)
-                        },
+                        selected = tab == t, onClick = { tab = t },
+                        icon = { Icon(t.icon, null) }, label = { Text(t.label) },
+                        colors = NavigationBarItemDefaults.colors(
+                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                        ),
                     )
                 }
             }
         },
     ) { pad ->
-        Box(Modifier.padding(pad).fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(Modifier.padding(pad).fillMaxSize()) {
             when (tab) {
-                Tab.SCAN -> ScanScreen(vm)
-                Tab.PREVIEW -> PreviewScreen(vm)
-                Tab.HISTORY -> HistoryScreen(vm)
-                Tab.COMMUNITY -> CommunityScreen(vm)
-                Tab.SETTINGS -> SettingsScreen(vm)
+                Tab.SORT -> SortFlow(vm)
+                Tab.UNDO -> HistoryScreen(vm)
+                Tab.MORE -> MoreScreen(vm)
             }
             BusyOverlay(vm.busy)
         }
@@ -86,77 +106,162 @@ private fun BusyOverlay(b: Busy) {
     val (title, done, total) = when (b) {
         is Busy.Scanning -> Triple("סורק קבצים", b.done, b.total)
         is Busy.Applying -> Triple("מבצע", b.done, b.total)
-        is Busy.Analyzing -> Triple("מנתח קצב", b.done, b.total)
-        else -> Triple("מעבד", 0, 0)
+        is Busy.Analyzing -> Triple(b.label, b.done, b.total)
+        else -> Triple("בונה תכנית", 0, 0)
     }
-    AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text(title) }, text = {
-        Column {
-            if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            Text(if (total > 0) "$done מתוך $total" else "רגע...")
-            Text("אפשר להשאיר את המסך דלוק עד הסיום", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+    Dialog(title, done, total)
+}
+
+@Composable
+private fun Dialog(title: String, done: Int, total: Int) {
+    AlertDialog(
+        onDismissRequest = {}, confirmButton = {}, shape = MaterialTheme.shapes.large,
+        title = { Text(title, style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column {
+                if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
+                else LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
+                Spacer(Modifier.height(12.dp))
+                Text(if (total > 0) "$done מתוך $total" else "רגע...", style = MaterialTheme.typography.bodyMedium)
+                Text("אפשר להשאיר את המסך דלוק עד הסיום", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+    )
+}
+
+// ------------------------------------------------------------------ אבני בניין
+
+@Composable
+private fun ScreenHeader(title: String, sub: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 2.dp).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-    })
-}
-
-@Composable
-private fun Header(text: String, sub: String? = null) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text(text, style = MaterialTheme.typography.headlineSmall)
-        if (sub != null) Text(sub, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+        actions()
     }
 }
 
-// ------------------------------------------------------------------ סריקה
+@Composable
+private fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+        Column(content = content)
+    }
+}
 
 @Composable
-private fun ScanScreen(vm: AppViewModel) {
+private fun Label(t: String) = Text(t, Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 8.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+
+@Composable
+private fun Avatar(text: String, color: Color, size: Int = 40, icon: ImageVector? = null, onClick: (() -> Unit)? = null) {
+    Box(
+        Modifier.size(size.dp).clip(CircleShape).background(color.copy(alpha = 0.14f)).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (icon != null) Icon(icon, null, tint = color, modifier = Modifier.size((size * 0.5).dp))
+        else Text(text, color = color, fontWeight = FontWeight.Bold, fontSize = (size * 0.4).sp)
+    }
+}
+
+@Composable
+private fun ListRow(icon: ImageVector, title: String, sub: String? = null, onClick: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun Divider() = HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+@Composable
+private fun EmptyState(icon: ImageVector, title: String, sub: String) {
+    Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Avatar("", MaterialTheme.colorScheme.primary, 64, icon)
+        Spacer(Modifier.height(16.dp))
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    }
+}
+
+// ------------------------------------------------------------------ סידור: הגדרה, תצוגה, תוצאה
+
+@Composable
+private fun SortFlow(vm: AppViewModel) {
+    val plan = vm.plan
+    when {
+        vm.lastResult != null -> ResultScreen(vm, vm.lastResult!!)
+        plan != null -> PreviewScreen(vm, plan)
+        else -> SetupScreen(vm)
+    }
+}
+
+@Composable
+private fun SetupScreen(vm: AppViewModel) {
     val ctx = LocalContext.current
-    var picker by remember { mutableStateOf<String?>(null) } // "source" או "dest"
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Header("מסדר שירים", "עובד כולו על המכשיר, בלי אינטרנט")
+    var picker by remember { mutableStateOf<String?>(null) }
+    val s = vm.settings
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        ScreenHeader("מסדר שירים", "${vm.library.db.size} זמרים במאגר, הכל על המכשיר")
         if (!vm.hasAccess) {
-            Card(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
-                Column(Modifier.padding(14.dp)) {
-                    Text("נדרשת גישה לכל הקבצים", fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    Text("כדי להעביר קבצים בין תיקיות וכרטיס SD במהירות, אנדרואיד 11 דורש לאשר \"גישה לכל הקבצים\" לאפליקציה.", fontSize = 13.sp)
-                    Spacer(Modifier.height(8.dp))
-                    Button(onClick = {
-                        val i = runCatching { Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}")) }.getOrNull()
-                        runCatching { ctx.startActivity(i) }.onFailure { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
-                    }) { Text("לאישור הגישה") }
+            Surface(Modifier.padding(horizontal = 16.dp).fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.tertiaryContainer) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
+                    Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onTertiaryContainer)
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("נדרשת גישה לכל הקבצים", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Text("אנדרואיד 11 דורש לאשר את זה כדי להעביר קבצים בין תיקיות וכרטיס SD.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = {
+                            val i = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${ctx.packageName}"))
+                            runCatching { ctx.startActivity(i) }.onFailure { ctx.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)) }
+                        }) { Text("לאישור הגישה") }
+                    }
                 }
             }
-            Spacer(Modifier.height(12.dp))
         }
-        SectionTitle("תיקיות לסריקה")
-        vm.settings.sources.forEach { s ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(s, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-                IconButton(onClick = { vm.update { it.copy(sources = it.sources - s) } }) { Icon(Icons.Default.Close, "הסר") }
+
+        Label("תיקיית קלט (מה לסרוק)")
+        Panel {
+            s.sources.forEachIndexed { i, src ->
+                if (i > 0) Divider()
+                ListRow(Icons.Default.Folder, iso(src.substringAfterLast('/').ifEmpty { src }), iso(src), trailing = {
+                    IconButton(onClick = { vm.update { it.copy(sources = it.sources - src) } }) { Icon(Icons.Default.Close, "הסר") }
+                })
+            }
+            if (s.sources.isNotEmpty()) Divider()
+            ListRow(Icons.Default.Add, "בחירת תיקיית קלט", "אפשר להוסיף כמה תיקיות", onClick = { picker = "source" })
+            vm.roots.forEachIndexed { i, r ->
+                if (r !in s.sources) { Divider(); ListRow(if (i == 0) Icons.Default.Storage else Icons.Default.SdCard, if (i == 0) "כל הזיכרון הפנימי" else "כרטיס SD", gb(vm.freeBytes(r)), onClick = { vm.update { it.copy(sources = it.sources + r) } }) }
             }
         }
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { picker = "source" }) { Icon(Icons.Default.Add, null); Spacer(Modifier.width(6.dp)); Text("הוסף תיקייה") }
-            vm.roots.forEach { r ->
-                if (r !in vm.settings.sources) TextButton(onClick = { vm.update { it.copy(sources = it.sources + r) } }) { Text(if (r.contains("emulated") || r == vm.roots.first()) "כל הזיכרון" else "כרטיס SD") }
-            }
+
+        Label("תיקיית פלט (לאן לסדר)")
+        Panel { ListRow(Icons.Default.DriveFileMove, iso(s.destRoot.substringAfterLast('/').ifEmpty { "לא נבחר" }), iso(s.destRoot), onClick = { picker = "dest" }, trailing = { TextButton(onClick = { picker = "dest" }) { Text("שינוי") } }) }
+
+        Label("איך לעבוד")
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ModeCard(Modifier.weight(1f), Icons.Default.Visibility, "עם תצוגה מקדימה", "רואים ומאשרים לפני שמשהו זז", !s.autoMode) { vm.update { it.copy(autoMode = false) } }
+            ModeCard(Modifier.weight(1f), Icons.Default.AutoAwesome, "אוטומטי", "מסדר רק מה שהמערכת בטוחה בו", s.autoMode) { vm.update { it.copy(autoMode = true) } }
         }
-        SectionTitle("יעד הסידור")
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(vm.settings.destRoot.ifEmpty { "לא נבחר" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
-            OutlinedButton(onClick = { picker = "dest" }) { Text("בחר") }
-        }
-        Spacer(Modifier.height(20.dp))
+
+        Spacer(Modifier.height(24.dp))
         Button(
-            onClick = { vm.scan() }, enabled = vm.hasAccess && vm.settings.sources.isNotEmpty() && vm.settings.destRoot.isNotEmpty(),
-            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(52.dp),
-        ) { Text("סרוק ובנה תכנית סידור", fontSize = 16.sp) }
-        Text("שום קובץ לא זז בשלב הזה. קודם תראה תצוגה מקדימה ותאשר.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-        Text("מאגר הזמרים: ${vm.library.db.size} זמרים", Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            onClick = { vm.scan() }, enabled = vm.hasAccess && s.sources.isNotEmpty() && s.destRoot.isNotEmpty(),
+            shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(54.dp),
+        ) { Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text(if (s.autoMode) "סרוק וסדר" else "סרוק", style = MaterialTheme.typography.titleMedium) }
+        Text("כל פעולה נשמרת ביומן, ואפשר לבטל הכל. שום קובץ לא נמחק ולא נדרס.", Modifier.padding(horizontal = 20.dp, vertical = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     picker?.let { which ->
-        FolderPicker(start = vm.settings.destRoot.ifEmpty { vm.roots.first() }, roots = vm.roots, onDismiss = { picker = null }, onPick = { dir ->
+        FolderPicker(start = s.destRoot.ifEmpty { vm.roots.first() }, roots = vm.roots, onDismiss = { picker = null }, onPick = { dir ->
             if (which == "source") vm.update { it.copy(sources = (it.sources + dir).distinct()) } else vm.update { it.copy(destRoot = dir) }
             picker = null
         })
@@ -164,52 +269,150 @@ private fun ScanScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun SectionTitle(t: String) = Text(t, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp), color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = 13.sp)
-
-// ------------------------------------------------------------------ תצוגה מקדימה
-
-@Composable
-private fun PreviewScreen(vm: AppViewModel) {
-    val plan = vm.plan
-    if (plan == null) { EmptyState("אין תכנית עדיין", "סרוק קבצים בלשונית הראשונה כדי לראות כאן את הסידור המוצע."); return }
-    var filter by remember { mutableStateOf<Bucket?>(null) }
-    var editing by remember { mutableStateOf<PlanItem?>(null) }
-    var confirm by remember { mutableStateOf(false) }
-    val shown = remember(plan, filter) { if (filter == null) plan.items else plan.items.filter { it.bucket == filter } }
-    val toMove = plan.toMove.size
-
-    Column(Modifier.fillMaxSize()) {
-        Header("תצוגה מקדימה", "${plan.items.size} קבצים. שום דבר לא זז עד שתאשר.")
-        Row(Modifier.padding(horizontal = 12.dp).verticalScroll(rememberScrollState(), enabled = false), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("הכל") })
-            Bucket.entries.forEach { b ->
-                FilterChip(selected = filter == b, onClick = { filter = if (filter == b) null else b }, label = { Text("${b.label} ${plan.count(b)}", fontSize = 12.sp) },
-                    leadingIcon = { Box(Modifier.size(8.dp).clip(CircleShape).background(bucketColor(b))) })
-            }
-        }
-        if (filter == Bucket.REVIEW || filter == Bucket.DUPLICATE) {
-            Row(Modifier.padding(horizontal = 12.dp)) {
-                TextButton(onClick = { vm.approveAll(filter!!, true) }) { Text("אשר הכל כאן") }
-                TextButton(onClick = { vm.approveAll(filter!!, false) }) { Text("בטל הכל כאן") }
-            }
-        }
-        Surface(Modifier.weight(1f).padding(horizontal = 10.dp).padding(top = 6.dp), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surface) {
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(shown, key = { it.source }) { item -> PlanRow(item, onEdit = { editing = item }, onToggle = { vm.setApproved(item.source, it) }); HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant) }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = { confirm = true }, enabled = toMove > 0 || plan.playlists.isNotEmpty(), modifier = Modifier.weight(1f).height(50.dp)) { Text("בצע סידור ($toMove)") }
+private fun ModeCard(modifier: Modifier, icon: ImageVector, title: String, sub: String, selected: Boolean, onClick: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    Surface(
+        modifier.clickable(onClick = onClick), shape = MaterialTheme.shapes.large,
+        color = if (selected) c.primaryContainer else c.surface,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) c.primary else c.outline),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Icon(icon, null, tint = if (selected) c.onPrimaryContainer else c.primary)
+            Spacer(Modifier.height(8.dp))
+            Text(title, style = MaterialTheme.typography.titleSmall, color = if (selected) c.onPrimaryContainer else c.onSurface)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = if (selected) c.onPrimaryContainer else c.onSurfaceVariant)
         }
     }
-    editing?.let { item ->
-        SingerDialog(vm.library.db, item, onDismiss = { editing = null }, onSave = { names -> vm.assignSingers(item.source, names); editing = null })
+}
+
+private fun matches(item: PlanItem, q: String): Boolean {
+    if (q.isBlank()) return true
+    val k = Text.key(q)
+    return Text.key(item.parsed.track.fileName).contains(k) || item.parsed.singers.any { Text.key(it).contains(k) } ||
+        Text.key(item.parsed.title).contains(k) || (item.targetPath?.let { Text.key(it).contains(k) } ?: false)
+}
+
+@Composable
+private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
+    var filter by remember { mutableStateOf<Bucket?>(null) }
+    var query by remember { mutableStateOf("") }
+    val selected = remember { mutableStateListOf<String>() }
+    var editing by remember { mutableStateOf<List<PlanItem>?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var pickOut by remember { mutableStateOf(false) }
+    val attention = { b: Bucket -> when (b) { Bucket.UNKNOWN -> 0; Bucket.REVIEW -> 1; Bucket.DUPLICATE -> 2; Bucket.READY -> 3 } }
+    val shown = remember(plan, filter, query) { plan.items.filter { (filter == null || it.bucket == filter) && matches(it, query) }.sortedBy { attention(it.bucket) } }
+    val listState = rememberLazyListState()
+    val toMove = plan.toMove.size
+    val selecting = selected.isNotEmpty()
+    val warning = vm.spaceWarning()
+    val c = MaterialTheme.colorScheme
+
+    BackHandler(enabled = selecting) { selected.clear() }
+    BackHandler(enabled = !selecting) { vm.discardPlan() }
+
+    Column(Modifier.fillMaxSize()) {
+        if (selecting) {
+            Row(Modifier.fillMaxWidth().background(c.primaryContainer).padding(horizontal = 4.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { selected.clear() }) { Icon(Icons.Default.Close, "סגור בחירה") }
+                Text("${selected.size} נבחרו", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                IconButton(onClick = { editing = plan.items.filter { it.source in selected } }) { Icon(Icons.Default.Edit, "הגדר זמר") }
+                IconButton(onClick = { vm.setApprovedBulk(selected.toList(), true); selected.clear() }) { Icon(Icons.Default.DoneAll, "אשר") }
+                IconButton(onClick = { vm.setApprovedBulk(selected.toList(), false); selected.clear() }) { Icon(Icons.Default.RemoveDone, "בטל אישור") }
+            }
+        } else {
+            // שורת כלים אחת: כותרת קטנה, חיפוש שנפתח בלחיצה, ותפריט
+            Row(Modifier.fillMaxWidth().height(52.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (searching) {
+                    OutlinedTextField(
+                        query, { query = it }, singleLine = true, placeholder = { Text("חיפוש שם, זמר או תיקייה") },
+                        textStyle = MaterialTheme.typography.bodyMedium, shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.weight(1f).heightIn(min = 44.dp).padding(vertical = 2.dp),
+                        trailingIcon = { IconButton(onClick = { query = ""; searching = false }) { Icon(Icons.Default.Close, "סגור חיפוש") } },
+                    )
+                } else {
+                    IconButton(onClick = { vm.discardPlan() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזרה") }
+                    Text("תצוגה מקדימה", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "חיפוש") }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "עוד") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("שינוי תיקיית פלט") }, leadingIcon = { Icon(Icons.Default.DriveFileMove, null) }, onClick = { menu = false; pickOut = true })
+                        DropdownMenuItem(text = { Text("השוואה אקוסטית לקבצים לא מזוהים") }, leadingIcon = { Icon(Icons.Default.GraphicEq, null) }, onClick = { menu = false; vm.matchUnknownsAcoustically() })
+                        DropdownMenuItem(text = { Text("ייצוא דוח") }, leadingIcon = { Icon(Icons.Default.Description, null) }, onClick = { menu = false; vm.message = vm.exportReport()?.let { "הדוח נשמר: $it" } ?: "השמירה נכשלה" })
+                        DropdownMenuItem(text = { Text("סריקה מחדש") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; vm.scan() })
+                    }
+                }
+            }
+        }
+        // פס יחסי דק + מסננים בשורה אחת
+        Row(Modifier.fillMaxWidth().height(5.dp).background(c.surfaceVariant)) {
+            Bucket.entries.forEach { b -> val n = plan.count(b); if (n > 0) Box(Modifier.weight(n.toFloat()).fillMaxHeight().background(bucketColor(b))) }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("הכל ${plan.items.size}", maxLines = 1, softWrap = false) })
+            Bucket.entries.forEach { b ->
+                val n = plan.count(b)
+                if (n > 0) FilterChip(
+                    selected = filter == b, onClick = { filter = if (filter == b) null else b },
+                    label = { Text("${b.label} $n", maxLines = 1, softWrap = false) },
+                    leadingIcon = { Box(Modifier.size(8.dp).clip(CircleShape).background(bucketColor(b))) },
+                )
+            }
+        }
+        if ((filter == Bucket.REVIEW || filter == Bucket.DUPLICATE) && shown.isNotEmpty()) {
+            Row(Modifier.padding(horizontal = 8.dp)) {
+                TextButton(onClick = { vm.setApprovedBulk(shown.filter { it.targetPath != null }.map { it.source }, true) }) { Text("אשר את כל המוצגים") }
+                TextButton(onClick = { vm.setApprovedBulk(shown.map { it.source }, false) }) { Text("בטל את כולם") }
+            }
+        }
+        val needs = plan.count(Bucket.UNKNOWN) + plan.count(Bucket.REVIEW)
+        if (filter == null && needs > 0) {
+            Surface(Modifier.fillMaxWidth().clickable { filter = if (plan.count(Bucket.UNKNOWN) > 0) Bucket.UNKNOWN else Bucket.REVIEW }, color = c.tertiaryContainer) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, null, tint = c.onTertiaryContainer, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("$needs קבצים דורשים החלטה", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = c.onTertiaryContainer)
+                    Text("הצג", style = MaterialTheme.typography.labelLarge, color = c.onTertiaryContainer)
+                }
+            }
+        }
+        if (warning != null) Text(warning, Modifier.fillMaxWidth().background(c.errorContainer).padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodySmall, color = c.onErrorContainer)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(state = listState, modifier = Modifier.fillMaxSize().background(c.surface)) {
+            if (shown.isEmpty()) item { Box(Modifier.fillMaxWidth().height(220.dp)) { EmptyState(Icons.Default.Search, "אין תוצאות", "נסה לשנות את החיפוש או הסינון") } }
+            else {
+                item { HorizontalDivider(color = c.outlineVariant) }
+                items(shown, key = { it.source }) { item ->
+                    PlanRow(
+                        item, plan.settings.destRoot, selecting, item.source in selected, vm.playing == item.source,
+                        onPlay = { vm.togglePlay(item.source) },
+                        onClick = { if (selecting) { if (item.source in selected) selected.remove(item.source) else selected.add(item.source) } else editing = listOf(item) },
+                        onLong = { if (item.source !in selected) selected.add(item.source) },
+                        onToggle = { vm.setApproved(item.source, it) },
+                    )
+                    Divider()
+                }
+            }
+        }
+        // הכפתור הצף מופיע כשהגלילה נעצרת ונעלם בזמן גלילה, כדי לא לתפוס מקום קבוע
+        if (!listState.isScrollInProgress && !selecting && (toMove > 0 || plan.playlists.isNotEmpty()) && warning == null) {
+            Box(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                ExtendedFloatingActionButton(onClick = { confirm = true }, containerColor = c.primary, contentColor = c.onPrimary, icon = { Icon(Icons.Default.Done, null) }, text = { Text("בצע סידור · $toMove") })
+            }
+        }
+        }
+    }
+    if (pickOut) FolderPicker(start = vm.settings.destRoot.ifEmpty { vm.roots.first() }, roots = vm.roots, onDismiss = { pickOut = false }, onPick = { d -> vm.update { it.copy(destRoot = d) }; pickOut = false })
+    editing?.let { items ->
+        SingerDialog(vm.library.db, items, onDismiss = { editing = null }, onSave = { names -> vm.assignSingersBulk(items.map { it.source }, names); editing = null; selected.clear() })
     }
     if (confirm) {
         AlertDialog(
-            onDismissRequest = { confirm = false },
+            onDismissRequest = { confirm = false }, shape = MaterialTheme.shapes.large,
             title = { Text("לבצע את הסידור?") },
-            text = { Text("יועברו $toMove קבצים. שום קובץ לא נמחק ולא נדרס. כל פעולה נשמרת ביומן, ואפשר לבטל הכל בלשונית שחזור.") },
+            text = { Text("יועברו $toMove קבצים. שום קובץ לא נמחק ולא נדרס, וכל פעולה נשמרת ביומן. אפשר לבטל הכל בלשונית שחזור.") },
             confirmButton = { Button(onClick = { confirm = false; vm.apply() }) { Text("בצע") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("חזרה") } },
         )
@@ -217,52 +420,101 @@ private fun PreviewScreen(vm: AppViewModel) {
 }
 
 @Composable
-private fun PlanRow(item: PlanItem, onEdit: () -> Unit, onToggle: (Boolean) -> Unit) {
+private fun PlanRow(item: PlanItem, destRoot: String, selecting: Boolean, selected: Boolean, playing: Boolean, onPlay: () -> Unit, onClick: () -> Unit, onLong: () -> Unit, onToggle: (Boolean) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val color = bucketColor(item.bucket)
     val movable = item.targetPath != null && !item.inPlace
-    Row(Modifier.fillMaxWidth().clickable(onClick = onEdit).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 6.dp, start = 4.dp, end = 10.dp).size(10.dp).clip(CircleShape).background(bucketColor(item.bucket)))
-        Column(Modifier.weight(1f)) {
-            Text(item.parsed.track.fileName, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val to = when {
-                item.bucket == Bucket.UNKNOWN && item.parsed.singers.isEmpty() -> "לא ידוע. הקש לבחירת זמר"
-                item.targetPath != null -> item.targetPath!!.removePrefix(item.targetPath!!.substringBefore("/Music/", "").let { if (it.isEmpty()) "" else "$it/Music/" })
-                else -> item.parsed.singers.joinToString(" ו")
-            }
-            Text(to, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val extra = listOfNotNull(item.note, item.parsed.reasons.firstOrNull()?.takeIf { item.bucket != Bucket.READY }, "ודאות ${(item.parsed.confidence * 100).toInt()}%".takeIf { item.bucket == Bucket.REVIEW })
-            if (extra.isNotEmpty()) Text(extra.joinToString(" • "), fontSize = 11.sp, color = bucketColor(item.bucket))
+    val letter = item.parsed.singers.firstOrNull()?.let { Text.letterBucket(it) } ?: "?"
+    val rel = item.targetPath?.removePrefix(destRoot.trimEnd('/') + "/")?.substringBeforeLast('/', "")?.ifEmpty { null }
+    Row(
+        Modifier.fillMaxWidth().background(if (selected) c.primaryContainer.copy(alpha = 0.6f) else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            selecting -> Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { Icon(if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null, tint = if (selected) c.primary else c.outline) }
+            else -> Avatar(letter, color, 36, if (playing) Icons.Default.Pause else if (item.bucket == Bucket.DUPLICATE) Icons.Default.ContentCopy else null, onClick = onPlay)
         }
-        if (movable) Checkbox(checked = item.approved, onCheckedChange = onToggle)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            val title = if (item.bucket == Bucket.UNKNOWN && item.parsed.singers.isEmpty()) iso(item.parsed.track.fileName) else iso(item.parsed.title)
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val who = if (item.parsed.singers.isNotEmpty()) item.parsed.singers.joinToString(" ו") else "זמר לא מזוהה"
+            Text(iso("$who  ·  מקור: ${item.parsed.track.folderName.ifEmpty { "/" }}"), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val extra = when (item.bucket) {
+                Bucket.READY -> rel?.let { "יעד: $it" }
+                Bucket.REVIEW -> "ודאות ${(item.parsed.confidence * 100).toInt()}%" + (item.parsed.reasons.firstOrNull { it.startsWith("סתירה") }?.let { " · $it" } ?: "") + (rel?.let { " · יעד: $it" } ?: "")
+                Bucket.UNKNOWN -> "הקש כדי להגדיר זמר"
+                Bucket.DUPLICATE -> item.note
+            }
+            if (extra != null) Text(iso(extra), style = MaterialTheme.typography.labelSmall, color = if (item.bucket == Bucket.READY) c.onSurfaceVariant else color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (movable && !selecting) {
+            IconButton(onClick = { onToggle(!item.approved) }) {
+                Icon(if (item.approved) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, if (item.approved) "מאושר" else "לא מאושר", tint = if (item.approved) c.primary else c.outline)
+            }
+        }
     }
 }
 
 @Composable
-private fun SingerDialog(db: SingerDb, item: PlanItem, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
+private fun SingerDialog(db: SingerDb, items: List<PlanItem>, onDismiss: () -> Unit, onSave: (List<String>) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val chosen = remember { mutableStateListOf<String>().also { it.addAll(item.parsed.singers) } }
+    val chosen = remember { mutableStateListOf<String>().also { if (items.size == 1) it.addAll(items[0].parsed.singers) } }
     val suggestions = remember(query) {
         val q = Text.key(query)
-        if (q.length < 2) emptyList() else db.singers.filter { Text.key(it).contains(q) }.take(8)
+        if (q.length < 2) emptyList() else db.singers.filter { Text.key(it).contains(q) }.take(6)
     }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("מי הזמר?") },
+        onDismissRequest = onDismiss, shape = MaterialTheme.shapes.large,
+        title = { Text(if (items.size == 1) "מי הזמר?" else "הגדרת זמר ל-${items.size} קבצים") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(item.parsed.track.fileName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (items.size == 1) Text(iso(items[0].parsed.track.path), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
-                chosen.forEach { s -> InputChip(selected = true, onClick = { chosen.remove(s) }, label = { Text(s) }, trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) }) }
-                OutlinedTextField(query, { query = it }, label = { Text("חיפוש או שם חדש") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    chosen.forEach { s -> InputChip(selected = true, onClick = { chosen.remove(s) }, label = { Text(s) }, trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) }) }
+                }
+                OutlinedTextField(query, { query = it }, label = { Text("חיפוש או שם חדש") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 suggestions.forEach { s -> TextButton(onClick = { if (s !in chosen && chosen.size < 3) chosen.add(s); query = "" }) { Text(s) } }
                 if (query.isNotBlank() && suggestions.none { Text.key(it) == Text.key(query) }) {
                     TextButton(onClick = { if (chosen.size < 3) chosen.add(query.trim()); query = "" }) { Text("הוסף \"${query.trim()}\" כזמר חדש") }
                 }
-                Text("אפשר לבחור עד 3 זמרים (דואט). הבחירה נשמרת במאגר שלך.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("עד 3 זמרים (דואט). הבחירה נשמרת במאגר שלך.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { Button(onClick = { onSave(chosen.toList()) }, enabled = chosen.isNotEmpty()) { Text("שמור") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } },
     )
+}
+
+@Composable
+private fun ResultScreen(vm: AppViewModel, r: ApplyResult) {
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Spacer(Modifier.height(36.dp))
+        Avatar("", StatusColors.ready, 72, Icons.Default.Check)
+        Spacer(Modifier.height(16.dp))
+        Text("הסידור הושלם", style = MaterialTheme.typography.headlineSmall)
+        Text("הכל נשמר ביומן ואפשר לבטל", style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+        Spacer(Modifier.height(20.dp))
+        Panel {
+            ListRow(Icons.Default.DriveFileMove, "${r.moved} קבצים הועברו")
+            if (r.copied > 0) { Divider(); ListRow(Icons.Default.ContentCopy, "${r.copied} עותקים נוצרו") }
+            if (r.journal.ops.any { it.type == OpType.TAG }) { Divider(); ListRow(Icons.Default.Sell, "${r.journal.ops.count { it.type == OpType.TAG }} קבצים עודכנו בתגיות") }
+            if (r.failures.isNotEmpty()) { Divider(); ListRow(Icons.Default.Warning, "${r.failures.size} פעולות נכשלו", iso(r.failures.first())) }
+        }
+        Spacer(Modifier.height(16.dp))
+        Panel {
+            ListRow(Icons.AutoMirrored.Filled.Undo, "ביטול הסידור", "מחזיר כל קובץ למקום המקורי", onClick = { vm.history.firstOrNull { !it.rolledBack }?.let { vm.rollback(it) } })
+            Divider()
+            ListRow(Icons.Default.CleaningServices, "ניקוי תיקיות ריקות", "אפשר לבטל גם את זה", onClick = { vm.cleanEmptyFolders() })
+            Divider()
+            ListRow(Icons.Default.Description, "ייצוא דוח", "קובץ טקסט בתיקיית ההורדות", onClick = { vm.message = vm.exportReport()?.let { "הדוח נשמר: $it" } ?: "השמירה נכשלה" })
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = { vm.dismissResult() }, shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(52.dp)) { Text("סידור חדש") }
+    }
 }
 
 // ------------------------------------------------------------------ שחזור
@@ -271,17 +523,21 @@ private fun SingerDialog(db: SingerDb, item: PlanItem, onDismiss: () -> Unit, on
 private fun HistoryScreen(vm: AppViewModel) {
     var target by remember { mutableStateOf<JournalInfo?>(null) }
     Column(Modifier.fillMaxSize()) {
-        Header("שחזור", "כל סידור נשמר ביומן. אפשר להחזיר הכל בלחיצה אחת.")
-        if (vm.history.isEmpty()) { EmptyState("עוד לא בוצע סידור", "אחרי סידור ראשון הוא יופיע כאן."); return@Column }
-        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+        ScreenHeader("שחזור", "כל סידור נשמר, ואפשר להחזיר אותו")
+        if (vm.history.isEmpty()) { EmptyState(Icons.Default.History, "עוד לא בוצע סידור", "אחרי הסידור הראשון הוא יופיע כאן."); return@Column }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
             items(vm.history, key = { it.id }) { h ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Panel(Modifier.padding(vertical = 5.dp)) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(h.createdAt)), fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
-                            Text("${h.moves} הועברו" + (if (h.copies > 0) ", ${h.copies} הועתקו" else "") + (if (h.tags > 0) ", ${h.tags} תגיות" else ""), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(h.createdAt)), style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                listOfNotNull("${h.moves} הועברו".takeIf { h.moves > 0 }, "${h.copies} הועתקו".takeIf { h.copies > 0 }, "${h.tags} תגיות".takeIf { h.tags > 0 }).joinToString(" · ").ifEmpty { "ניקוי תיקיות" },
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        if (h.rolledBack) Text("שוחזר", color = MaterialTheme.colorScheme.onSurfaceVariant) else OutlinedButton(onClick = { target = h }) { Text("בטל סידור") }
+                        if (h.rolledBack) Text("שוחזר", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else OutlinedButton(onClick = { target = h }, shape = MaterialTheme.shapes.small) { Text("בטל") }
                     }
                 }
             }
@@ -289,53 +545,107 @@ private fun HistoryScreen(vm: AppViewModel) {
     }
     target?.let { h ->
         AlertDialog(
-            onDismissRequest = { target = null }, title = { Text("לבטל את הסידור הזה?") },
-            text = { Text("${h.moves} קבצים יחזרו למקום המקורי, ותיקיות שנוצרו ונשארו ריקות יימחקו. קובץ שכבר נוצר במקום המקורי לא יידרס.") },
+            onDismissRequest = { target = null }, shape = MaterialTheme.shapes.large, title = { Text("לבטל את הסידור הזה?") },
+            text = { Text("הקבצים יחזרו למקום המקורי, ותיקיות שנוצרו ונשארו ריקות יימחקו. קובץ שכבר קיים במקום המקורי לא יידרס.") },
             confirmButton = { Button(onClick = { vm.rollback(h); target = null }) { Text("בטל סידור") } },
             dismissButton = { TextButton(onClick = { target = null }) { Text("חזרה") } },
         )
     }
 }
 
-// ------------------------------------------------------------------ קהילה
+// ------------------------------------------------------------------ עוד: העדפות, כלים, קהילה
 
 @Composable
-private fun CommunityScreen(vm: AppViewModel) {
-    val pending = remember(vm.learned) { vm.pendingEntries() }
-    val selected = remember(vm.learned) { mutableStateListOf<LearnedEntry>().also { it.addAll(pending) } }
+private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+    Text(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (v, label) -> FilterChip(selected = v == selected, onClick = { onSelect(v) }, label = { Text(label, maxLines = 1, softWrap = false) }) }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, sub: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun MoreScreen(vm: AppViewModel) {
+    val s = vm.settings
+    var addExcluded by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var preview by remember { mutableStateOf<ContributionPack?>(null) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Header("קהילה", "עזרה לציבור, רק אם תרצה")
-        Text(
-            "כל פעם שאתה מתקן זמר, המאגר שלך על המכשיר לומד אותו מיד. אפשר גם לשתף את מה שלמדת, כדי שהאפליקציה תזהה טוב יותר אצל כולם. " +
-                "נשלחים רק שמות זמרים, כינויים וטקסט שם קובץ שתבחר בעצמך. לא נשלחים נתיבים, שמות תיקיות, תגיות או כל פרט אחר על המכשיר.",
-            Modifier.padding(horizontal = 16.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        SectionTitle("מה למדת וטרם שותף (${pending.size})")
-        if (pending.isEmpty()) Text("אין עדיין תיקונים לשתף.", Modifier.padding(horizontal = 16.dp), fontSize = 13.sp)
-        pending.forEach { e ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = e in selected, onCheckedChange = { if (it) selected.add(e) else selected.remove(e) })
-                Column {
-                    Text(when (e.kind) { LearnedEntry.Kind.NEW_SINGER -> "זמר חדש: ${e.singer}"; LearnedEntry.Kind.ALIAS -> "כינוי: ${e.text} = ${e.singer}"; LearnedEntry.Kind.CORRECTION -> "${e.text} = ${e.singer}" }, fontSize = 13.sp)
+    val pending = remember(vm.learned) { vm.pendingEntries() }
+    val selected = remember(vm.learned) { mutableStateListOf<LearnedEntry>().also { it.addAll(pending) } }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        ScreenHeader("עוד")
+
+        Label("איך לסדר")
+        Panel {
+            SwitchRow("תיקיות לפי אות", "א / שם הזמר / שיר", s.alpha) { v -> vm.update { it.copy(alpha = v) } }
+            Divider()
+            ChoiceRow("אלבומים", AlbumMode.entries.map { it to it.label }, s.albums) { v -> vm.update { it.copy(albums = v) } }
+            ChoiceRow("שמות קבצים", Naming.entries.map { it to it.label }, s.naming) { v -> vm.update { it.copy(naming = v) } }
+            ChoiceRow("דואטים", DuetPolicy.entries.map { it to it.label }, s.duets) { v -> vm.update { it.copy(duets = v) } }
+            ChoiceRow("קבצים בלי זמר מזוהה", UnknownPolicy.entries.map { it to it.label }, s.unknown) { v -> vm.update { it.copy(unknown = v) } }
+            Divider()
+            SwitchRow("הפרדה לפי אורך", "רינגטונים, קטעים קצרים, ומחרוזות ושיעורים בתיקיות נפרדות", s.separateByLength) { v -> vm.update { it.copy(separateByLength = v) } }
+            Divider()
+            SwitchRow("כתיבת תגיות ל-MP3", "מוסיף שם זמר ושיר בתוך הקובץ. התגית הישנה נשמרת וחוזרת בביטול.", s.writeTags) { v -> vm.update { it.copy(writeTags = v) } }
+        }
+
+        Label("תיקיות שמוחרגות")
+        Panel {
+            Text("תמיד מוחרגות: הקלטות שיחה, וואטסאפ, טלגרם, רינגטונים, התראות, Android ותיקיות עם .nomedia", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.excluded.forEach { e -> Divider(); ListRow(Icons.Default.Block, iso(e.substringAfterLast('/')), iso(e), trailing = { IconButton(onClick = { vm.update { it.copy(excluded = it.excluded - e) } }) { Icon(Icons.Default.Delete, "הסר") } }) }
+            Divider()
+            ListRow(Icons.Default.Add, "הוספת תיקייה להחרגה", onClick = { addExcluded = true })
+        }
+
+        Label("כלים")
+        Panel {
+            ListRow(Icons.Default.GraphicEq, "ניתוח קצב ורשימות מצב רוח", "שקט, בינוני וקצבי, לפי קצב השיר. דורש סריקה קודם.", onClick = { vm.analyzeMoods() })
+            Divider()
+            ListRow(Icons.Default.CleaningServices, "ניקוי תיקיות ריקות", "במקור וביעד. אפשר לבטל.", onClick = { vm.cleanEmptyFolders() })
+            Divider()
+            SwitchRow("מראה כהה", null, s.theme == 2) { v -> vm.update { it.copy(theme = if (v) 2 else 1) } }
+        }
+
+        Label("קהילה (${pending.size} ממתינים לשיתוף)")
+        Panel {
+            Text("כל תיקון שלך נלמד מיד על המכשיר. אפשר גם לשתף אותו כדי שהזיהוי ישתפר לכולם. נשלחים רק שמות זמרים, כינויים וטקסט שם קובץ שתבחר. בלי נתיבים, תיקיות או תגיות.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            pending.forEach { e ->
+                Divider()
+                Row(Modifier.fillMaxWidth().clickable { if (e in selected) selected.remove(e) else selected.add(e) }.padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = e in selected, onCheckedChange = { if (it) selected.add(e) else selected.remove(e) })
+                    Text(iso(when (e.kind) { LearnedEntry.Kind.NEW_SINGER -> "זמר חדש: ${e.singer}"; LearnedEntry.Kind.ALIAS -> "כינוי: ${e.text} = ${e.singer}"; LearnedEntry.Kind.CORRECTION -> "${e.text} = ${e.singer}" }), style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            Divider()
+            ListRow(Icons.Default.Visibility, "תצוגה מקדימה ושיתוף", "רואים בדיוק מה ישותף", onClick = { if (selected.isNotEmpty()) preview = vm.buildPack(selected.toSet()) else vm.message = "אין מה לשתף" })
+            Divider()
+            ListRow(Icons.Default.FileOpen, "ייבוא חבילת זמרים", "קובץ json מהקהילה, עובד גם בלי אינטרנט", onClick = { importing = true })
+            if (!Uploader.available) Text("גרסה זו נבנתה בלי הרשאת אינטרנט בכוונה. ייצא קובץ והעבר אותו ממכשיר אחר.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { preview = vm.buildPack(selected.toSet()) }, enabled = selected.isNotEmpty()) { Text("תצוגה מקדימה") }
-            OutlinedButton(onClick = { importing = true }) { Text("ייבוא חבילה") }
+        if (Uploader.available) {
+            Label("שרת קהילה")
+            Panel {
+                OutlinedTextField(s.endpoint, { v -> vm.update { it.copy(endpoint = v.trim()) } }, label = { Text("כתובת https לשליחת תרומות") }, singleLine = true, modifier = Modifier.padding(16.dp).fillMaxWidth())
+                SwitchRow("שליחה ב-Wi-Fi בלבד", null, s.wifiOnly) { v -> vm.update { it.copy(wifiOnly = v) } }
+            }
         }
-        if (!Uploader.available) Text("גרסה זו נבנתה בלי הרשאת אינטרנט בכוונה. ייצא קובץ והעבר אותו ממכשיר אחר.", Modifier.padding(16.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("מסדר שירים ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth().padding(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
     preview?.let { pack ->
         AlertDialog(
-            onDismissRequest = { preview = null }, title = { Text("זה בדיוק מה שיישלח") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(pack.toJson(), fontSize = 11.sp) } },
+            onDismissRequest = { preview = null }, shape = MaterialTheme.shapes.large, title = { Text("זה בדיוק מה שישותף") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(pack.toJson(), style = MaterialTheme.typography.bodySmall) } },
             confirmButton = {
                 Row {
-                    TextButton(onClick = { val p = vm.exportPack(pack); vm.message = if (p != null) "נשמר בקובץ: $p" else "השמירה נכשלה"; preview = null }) { Text("שמור כקובץ") }
+                    TextButton(onClick = { vm.message = vm.exportPack(pack)?.let { "נשמר בקובץ: $it" } ?: "השמירה נכשלה"; preview = null }) { Text("שמור כקובץ") }
                     if (Uploader.available) Button(onClick = { vm.upload(pack); preview = null }, enabled = vm.settings.endpoint.startsWith("https://")) { Text("שלח") }
                 }
             },
@@ -343,71 +653,7 @@ private fun CommunityScreen(vm: AppViewModel) {
         )
     }
     if (importing) FolderPicker(start = "/storage/emulated/0/Download", roots = vm.roots, files = true, onDismiss = { importing = false }, onPick = { path -> importing = false; vm.message = vm.importPack(File(path)) })
-}
-
-// ------------------------------------------------------------------ הגדרות
-
-@Composable
-private fun <T> Choice(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    SectionTitle(title)
-    options.forEach { (v, label) ->
-        Row(Modifier.fillMaxWidth().clickable { onSelect(v) }.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = v == selected, onClick = { onSelect(v) }); Text(label, fontSize = 14.sp)
-        }
-    }
-}
-
-@Composable
-private fun SwitchRow(label: String, sub: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(label, fontSize = 14.sp); if (sub != null) Text(sub, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-private fun SettingsScreen(vm: AppViewModel) {
-    val s = vm.settings
-    var addExcluded by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Header("הגדרות")
-        SwitchRow("תיקיות לפי אות (א / זמר)", checked = s.alpha, onChange = { v -> vm.update { it.copy(alpha = v) } })
-        Choice("אלבומים", AlbumMode.entries.map { it to it.label }, s.albums) { v -> vm.update { it.copy(albums = v) } }
-        Choice("שמות קבצים", Naming.entries.map { it to it.label }, s.naming) { v -> vm.update { it.copy(naming = v) } }
-        Choice("דואטים", DuetPolicy.entries.map { it to it.label }, s.duets) { v -> vm.update { it.copy(duets = v) } }
-        Choice("קבצים בלי זמר מזוהה", UnknownPolicy.entries.map { it to it.label }, s.unknown) { v -> vm.update { it.copy(unknown = v) } }
-        SectionTitle("אפשרויות")
-        SwitchRow("הפרדה לפי אורך", "רינגטונים וקטעים קצרים, ומחרוזות ושיעורים ארוכים, בתיקיות נפרדות", s.separateByLength) { v -> vm.update { it.copy(separateByLength = v) } }
-        SwitchRow("כתיבת תגיות לקובצי MP3", "מתקן ומוסיף שם זמר ושיר בתוך הקובץ. התגית הישנה נשמרת וחוזרת בביטול סידור.", s.writeTags) { v -> vm.update { it.copy(writeTags = v) } }
-        Choice("מראה", listOf(0 to "לפי המכשיר", 1 to "בהיר", 2 to "כהה"), s.theme) { v -> vm.update { it.copy(theme = v) } }
-        SectionTitle("תיקיות שמוחרגות")
-        Text("מוחרגות תמיד: הקלטות שיחה, וואטסאפ, טלגרם, רינגטונים, התראות, Android ותיקיות עם .nomedia", Modifier.padding(horizontal = 16.dp), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        s.excluded.forEach { e ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(e, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconButton(onClick = { vm.update { it.copy(excluded = it.excluded - e) } }) { Icon(Icons.Default.Delete, "הסר") }
-            }
-        }
-        OutlinedButton(onClick = { addExcluded = true }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("הוסף תיקייה להחרגה") }
-        SectionTitle("כלים")
-        OutlinedButton(onClick = { vm.analyzeMoods() }, modifier = Modifier.padding(horizontal = 16.dp)) { Text("ניתוח קצב ורשימות מצב רוח") }
-        Text("מנתח את קצב השירים שנסרקו (BPM) ויוצר 3 רשימות השמעה: שקט, בינוני וקצבי. אורך זמן, כחצי שנייה לשיר.", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (Uploader.available) {
-            SectionTitle("שרת קהילה (אופציונלי)")
-            OutlinedTextField(s.endpoint, { v -> vm.update { it.copy(endpoint = v.trim()) } }, label = { Text("כתובת https לשליחת תרומות") }, singleLine = true, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth())
-            SwitchRow("שליחה ב-Wi-Fi בלבד", checked = s.wifiOnly, onChange = { v -> vm.update { it.copy(wifiOnly = v) } })
-        }
-        Text("מסדר שירים ${BuildConfig.VERSION_NAME}", Modifier.padding(16.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-    }
     if (addExcluded) FolderPicker(start = vm.roots.first(), roots = vm.roots, onDismiss = { addExcluded = false }, onPick = { d -> vm.update { it.copy(excluded = (it.excluded + d).distinct()) }; addExcluded = false })
-}
-
-@Composable
-private fun EmptyState(title: String, sub: String) {
-    Column(Modifier.fillMaxSize().padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(sub, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, fontSize = 13.sp)
-    }
 }
 
 // ------------------------------------------------------------------ בורר תיקיות/קבצים
@@ -420,20 +666,18 @@ private fun FolderPicker(start: String, roots: List<String>, files: Boolean = fa
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
     }
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (files) "בחר קובץ חבילה (json)" else "בחר תיקייה") },
+        onDismissRequest = onDismiss, shape = MaterialTheme.shapes.large,
+        title = { Text(if (files) "בחירת קובץ חבילה" else "בחירת תיקייה") },
         text = {
             Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    roots.forEachIndexed { i, r -> AssistChip(onClick = { dir = File(r) }, label = { Text(if (i == 0) "זיכרון" else "SD") }) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    roots.forEachIndexed { i, r -> AssistChip(onClick = { dir = File(r) }, label = { Text(if (i == 0) "זיכרון" else "SD") }, leadingIcon = { Icon(if (i == 0) Icons.Default.Storage else Icons.Default.SdCard, null, Modifier.size(16.dp)) }) }
                 }
-                Text(dir.path, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                Text(iso(dir.path), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
-                    item { dir.parentFile?.let { p -> TextButton(onClick = { dir = p }) { Icon(Icons.Default.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("למעלה") } } }
+                    item { dir.parentFile?.let { p -> ListRow(Icons.AutoMirrored.Filled.ArrowBack, "למעלה", onClick = { dir = p }) } }
                     items(children, key = { it.path }) { f ->
-                        TextButton(onClick = { if (f.isDirectory) dir = f else onPick(f.path) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(f.name + if (f.isDirectory) "/" else "", Modifier.fillMaxWidth(), textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
+                        ListRow(if (f.isDirectory) Icons.Default.Folder else Icons.Default.Description, iso(f.name), onClick = { if (f.isDirectory) dir = f else onPick(f.path) })
                     }
                 }
             }

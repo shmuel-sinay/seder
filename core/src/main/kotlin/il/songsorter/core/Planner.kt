@@ -82,7 +82,7 @@ object Planner {
             var extra = emptyList<String>()
             var note: String? = null
             var approved: Boolean
-            var pendingList: Pair<String, String>? = null
+            var pendingLists: List<Pair<String, String>> = emptyList()
 
             val dup = dupInfo[t.path]
             if (dup != null) {
@@ -109,11 +109,11 @@ object Planner {
                 val finalTarget = unique(built.first, t.path)
                 target = finalTarget
                 extra = built.second.map { unique(it, "") }
-                built.third?.let { pendingList = it.first to relative(it.first, finalTarget) }
+                pendingLists = built.third.map { it to relative(it, finalTarget) }
             }
             if (t.path in approvals) approved = true
             if (t.path in rejections) approved = false
-            if (approved) pendingList?.let { (listPath, rel) -> playlists.getOrPut(listPath) { ArrayList() }.add(rel) }
+            if (approved) pendingLists.forEach { (listPath, rel) -> playlists.getOrPut(listPath) { ArrayList() }.add(rel) }
             items.add(PlanItem(idx, p, bucket, target, extra, approved, note))
         }
         val order = compareBy<PlanItem>({ it.bucket.ordinal }, { it.source })
@@ -147,28 +147,28 @@ object Planner {
     }
 
     /** מחזיר (נתיב ראשי, עותקים נוספים, רשימת השמעה לזמר שני). */
-    private fun buildTargets(p: ParsedTrack, album: String?, s: PlanSettings, root: String): Triple<String, List<String>, Pair<String, String>?> {
+    private fun buildTargets(p: ParsedTrack, album: String?, s: PlanSettings, root: String): Triple<String, List<String>, List<String>> {
         val inAlbum = album != null
         val name = fileName(p, s, inAlbum)
         val albumDir = album?.let { "/" + Text.sanitizeFileName(it) } ?: ""
-        val singers = p.singers
-        if (singers.size == 1) return Triple("${singerDir(root, s, singers[0])}$albumDir/$name", emptyList(), null)
+        // מקהלות והרכבים הם קרדיט בלבד: הם לא קובעים תיקייה ולא הופכים שיר לדואט
+        val singers = p.singers.filterNot(SongParser::isEnsemble).ifEmpty { p.singers }
+        if (singers.size == 1) return Triple("${singerDir(root, s, singers[0])}$albumDir/$name", emptyList(), emptyList())
 
-        if (singers.size > 3) return Triple("$root/${s.groupFolder}/$name", emptyList(), null)
+        if (singers.size > 3) return Triple("$root/${s.groupFolder}/$name", emptyList(), emptyList())
         return when (s.duets) {
             DuetPolicy.FOLDER -> {
                 val pair = Text.sanitizeFileName(singers.joinToString(" ו"))
-                Triple("$root/${s.duetsFolder}/$pair/$name", emptyList(), null)
+                Triple("$root/${s.duetsFolder}/$pair/$name", emptyList(), emptyList())
             }
             DuetPolicy.COPY_ALL -> {
                 val all = singers.map { "${singerDir(root, s, it)}$albumDir/$name" }
-                Triple(all.first(), all.drop(1), null)
+                Triple(all.first(), all.drop(1), emptyList())
             }
             DuetPolicy.PRIMARY_PLUS_PLAYLIST -> {
                 val primary = "${singerDir(root, s, singers[0])}$albumDir/$name"
-                // רשימת ההשמעה נרשמת אצל הזמר השני; המסלול היחסי נחשב אחרי שהשם הסופי נקבע
-                val list = "${singerDir(root, s, singers[1])}/${s.duetsFolder}.m3u8"
-                Triple(primary, emptyList(), list to primary)
+                // רשימת השמעה אצל כל אחד מהזמרים האחרים; המסלול היחסי נחשב אחרי שהשם הסופי נקבע
+                Triple(primary, emptyList(), singers.drop(1).map { "${singerDir(root, s, it)}/${s.duetsFolder}.m3u8" })
             }
         }
     }

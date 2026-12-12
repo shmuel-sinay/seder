@@ -171,12 +171,20 @@ object Id3Writer {
     }
 
     private fun replaceFile(file: File, newBytes: ByteArray): Boolean {
+        // אטומי: כותבים קובץ זמני ומאמתים את גודלו, מעבירים את המקור ל-.bak, מחליפים, ורק אז מוחקים את הגיבוי.
         val tmp = File(file.parentFile, file.name + ".tmp-songsorter")
+        val bak = File(file.parentFile, file.name + ".bak-songsorter")
         tmp.writeBytes(newBytes)
+        if (tmp.length() != newBytes.size.toLong()) { tmp.delete(); return false }
         val modified = file.lastModified()
-        if (!file.delete()) { tmp.delete(); return false }
-        if (!tmp.renameTo(file)) { tmp.copyTo(file, overwrite = true); tmp.delete() }
+        bak.delete()
+        if (!file.renameTo(bak)) { tmp.delete(); return false }
+        if (!tmp.renameTo(file)) {
+            // החזרת המקור אם ההחלפה נכשלה
+            bak.renameTo(file); tmp.delete(); return false
+        }
         file.setLastModified(modified)
+        bak.delete()
         return true
     }
 

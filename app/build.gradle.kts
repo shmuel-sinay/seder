@@ -1,7 +1,15 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// מפתח חתימה קבוע, מחוץ לריפו (~/.songsorter-keys). בלעדיו (למשל ב-CI) נבנה עם מפתח ה-debug הרגיל.
+val keystoreProps = Properties().apply {
+    val f = file(System.getProperty("user.home") + "/.songsorter-keys/keystore.properties")
+    if (f.isFile) f.inputStream().use { load(it) }
 }
 
 android {
@@ -12,8 +20,8 @@ android {
         applicationId = "il.songsorter"
         minSdk = 30
         targetSdk = 30
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     flavorDimensions += "net"
@@ -30,8 +38,26 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 
+    signingConfigs {
+        if (keystoreProps.getProperty("storeFile") != null) {
+            create("shared") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
-        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") }
+        val shared = signingConfigs.findByName("shared")
+        debug { applicationIdSuffix = ".dev"; if (shared != null) signingConfig = shared }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = shared ?: signingConfigs.getByName("debug")
+        }
     }
     lint { abortOnError = false }
 }
@@ -47,6 +73,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

@@ -29,6 +29,7 @@ data class AppSettings(
     val theme: Int = 0,
     val endpoint: String = "",
     val wifiOnly: Boolean = true,
+    val autoMode: Boolean = false,
 ) {
     fun toPlanSettings() = PlanSettings(
         destRoot = destRoot, alphaFolders = alpha, albums = albums, naming = naming,
@@ -56,6 +57,7 @@ class Prefs(ctx: Context) {
         theme = sp.getInt("theme", 0),
         endpoint = sp.getString("endpoint", "")!!,
         wifiOnly = sp.getBoolean("wifiOnly", true),
+        autoMode = sp.getBoolean("autoMode", false),
     )
 
     fun save(s: AppSettings) {
@@ -73,6 +75,7 @@ class Prefs(ctx: Context) {
             .putInt("theme", s.theme)
             .putString("endpoint", s.endpoint)
             .putBoolean("wifiOnly", s.wifiOnly)
+            .putBoolean("autoMode", s.autoMode)
             .apply()
     }
 }

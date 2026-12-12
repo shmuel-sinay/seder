@@ -16,6 +16,16 @@ class SingerDb {
     private var skeletonIndex: HashMap<String, MutableSet<String>>? = null
 
     val size: Int get() = canonicals.size
+
+    private var firstNameCache: Set<String>? = null
+
+    /** האם המילה היא שם פרטי של זמר כלשהו במאגר (המילה הראשונה בשם). משמש להבחין בין "ושמעון" (ו' מחברת) לבין "וינד" (שם משפחה). */
+    fun isFirstName(token: String): Boolean {
+        val set = firstNameCache ?: aliasToCanon.keys.mapNotNull { it.split(' ').firstOrNull()?.takeIf { t -> t.length >= 2 } }.toSet().also { firstNameCache = it }
+        return Text.key(token) in set
+    }
+
+    fun copy(): SingerDb = SingerDb().also { c -> c.aliasToCanon.putAll(aliasToCanon); c.canonicals.addAll(canonicals) }
     val singers: Set<String> get() = canonicals
 
     fun addAlias(alias: String, canonical: String) {
@@ -26,6 +36,8 @@ class SingerDb {
         aliasToCanon.putIfAbsent(a, c)
         aliasToCanon.putIfAbsent(Text.key(c), c)
         skeletonIndex = null
+        tokenCache = null
+        firstNameCache = null
     }
 
     fun addSinger(name: String) = addAlias(name, name)
@@ -33,23 +45,45 @@ class SingerDb {
     fun merge(other: SingerDb) {
         other.aliasToCanon.forEach { (k, v) -> canonicals.add(v); aliasToCanon.putIfAbsent(k, v) }
         skeletonIndex = null
+        tokenCache = null
     }
 
     fun lookup(text: String): String? = aliasToCanon[Text.key(text)]
 
-    /** התאמה עם סובלנות לשגיאת כתיב אחת/שתיים. מחזיר (שם, האם מדויק). */
+    private var tokenCache: List<Triple<List<String>, String, String>>? = null
+
+    private fun aliasTokens(): List<Triple<List<String>, String, String>> =
+        tokenCache ?: aliasToCanon.map { (alias, canon) -> Triple(alias.split(' '), alias, canon) }.also { tokenCache = it }
+
+    /**
+     * התאמה עם סובלנות לשגיאת כתיב, מילה מול מילה: לכל היותר מילה אחת שונה, באורך 5 ומעלה (עד 2 עריכות מ-7 תווים).
+     * מילים קצרות, כמו שמות פרטיים (ארי/אבי), חייבות להתאים בדיוק, כדי שלא נקבל זמר אחר.
+     */
     fun fuzzyLookup(text: String): Pair<String, Boolean>? {
         val k = Text.key(text)
         if (k.isEmpty()) return null
         aliasToCanon[k]?.let { return it to true }
-        val limit = when { k.length >= 14 -> 2; k.length >= 8 -> 1; else -> 0 }
-        if (limit == 0) return null
+        val q = k.split(' ')
+        if (q.size < 2) return null
         var best: String? = null
-        var bestD = limit + 1
-        for ((alias, canon) in aliasToCanon) {
-            if (kotlin.math.abs(alias.length - k.length) > limit) continue
-            val d = Text.levenshtein(alias, k, limit)
-            if (d < bestD) { bestD = d; best = canon }
+        var bestCost = Int.MAX_VALUE
+        for ((toks, _, canon) in aliasTokens()) {
+            if (toks.size != q.size) continue
+            var cost = 0
+            var mismatches = 0
+            var ok = true
+            for (i in q.indices) {
+                if (toks[i] == q[i]) continue
+                val len = maxOf(toks[i].length, q[i].length)
+                // שם פרטי (המילה הראשונה) קצר חייב להיות זהה (ארי/אבי); בשאר המילים מותרת שגיאת כתיב אחת מ-3 תווים
+                val limit = if (len >= 7) 2 else if (len >= 5) 1 else if (i > 0 && len >= 3) 1 else 0
+                if (limit == 0) { ok = false; break }
+                val d = Text.levenshtein(toks[i], q[i], limit)
+                if (d > limit) { ok = false; break }
+                mismatches++; cost += d
+            }
+            if (!ok || mismatches > 1) continue
+            if (cost < bestCost) { bestCost = cost; best = canon }
         }
         return best?.let { it to false }
     }
@@ -127,20 +161,33 @@ class SingerDb {
     private fun phraseSkeleton(words: List<String>, latin: Boolean) =
         words.joinToString(" ") { if (latin) laSkeleton(it) else heSkeleton(it) }
 
+    /** בלי B, ואז איחוד אותיות זהות סמוכות (DBD ו-DD של David/דוד שניהם D), באותה צורה בשני הצדדים. */
+    private fun noB(sk: String): String {
+        val sb = StringBuilder()
+        for (c in sk) if (c != 'B' && (sb.isEmpty() || sb.last() != c)) sb.append(c)
+        return sb.toString()
+    }
+
     private fun index(): HashMap<String, MutableSet<String>> {
         skeletonIndex?.let { return it }
         val idx = HashMap<String, MutableSet<String>>()
         for ((alias, canon) in aliasToCanon) {
             val words = alias.split(' ')
             if (words.size < 2 || Text.hebrewCount(alias) == 0) continue
-            val sk = phraseSkeleton(words, latin = false)
+            val ws = words.map { noB(heSkeleton(it)) }
+            if (ws.any { it.isEmpty() }) continue
+            val sk = ws.joinToString(" ")
             if (sk.replace(" ", "").length >= 4) idx.getOrPut(sk) { HashSet() }.add(canon)
         }
         skeletonIndex = idx
         return idx
     }
 
-    /** מזהה זמרים בטקסט לועזי ("Mordechai Ben David") לפי שלד עיצורים. רק שמות של שתי מילים לפחות. */
+    /**
+     * מזהה זמרים בטקסט לועזי ("Mordechai Ben David") לפי שלד עיצורים. רק שמות של שתי מילים לפחות, והתאמה מדויקת:
+     * אות ב/v/w נשמטת משני הצדדים כי היא לא עקבית בין העברית ללועזית (David/דוד, Avraham/אברהם).
+     * שגיאות כתיב לועזיות לא מתוקנות בכוונה: ניחוש רופף נותן זמר שגוי, ואין לו תיקון אוטומטי.
+     */
     fun scanLatin(text: String): List<SingerHit> {
         val tokens = Regex("[A-Za-z]+").findAll(text).map { it.value }.toList()
         if (tokens.size < 2) return emptyList()
@@ -150,18 +197,11 @@ class SingerDb {
         while (i < tokens.size - 1) {
             var found = false
             for (n in minOf(4, tokens.size - i) downTo 2) {
-                val sk = phraseSkeleton(tokens.subList(i, i + n), latin = true)
+                val ws = tokens.subList(i, i + n).map { noB(laSkeleton(it)) }
+                if (ws.any { it.isEmpty() }) continue
+                val sk = ws.joinToString(" ")
                 if (sk.replace(" ", "").length < 4) continue
-                var canon = idx[sk]?.singleOrNull()
-                if (canon == null) {
-                    val limit = if (sk.length >= 9) 2 else 1
-                    var bestD = limit + 1
-                    for ((k, v) in idx) {
-                        if (k.count { it == ' ' } != n - 1 || kotlin.math.abs(k.length - sk.length) > limit) continue
-                        val d = Text.levenshtein(k, sk, limit)
-                        if (d < bestD && v.size == 1) { bestD = d; canon = v.first() }
-                    }
-                }
+                val canon = idx[sk]?.singleOrNull()
                 if (canon != null) {
                     hits.add(SingerHit(canon, i, i + n - 1, exact = false, viaTranslit = true))
                     i += n

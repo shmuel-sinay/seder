@@ -17,6 +17,8 @@ interface FileOps {
     /** כותב תגיות ל-MP3 ושומר גיבוי של התגית הישנה. */
     fun writeTag(path: String, edit: TagEdit, backupPath: String): Boolean = false
     fun restoreTag(path: String, backupPath: String): Boolean = false
+    fun isDir(path: String): Boolean = false
+    fun listChildren(path: String): List<String> = emptyList()
 }
 
 /** מימוש על java.io.File. באנדרואיד 11 עובד עם הרשאת "גישה לכל הקבצים". */
@@ -46,9 +48,11 @@ class JvmFileOps : FileOps {
     }
     override fun writeTag(path: String, edit: TagEdit, backupPath: String) = try { Id3Writer.write(File(path), edit, File(backupPath)) } catch (e: Exception) { false }
     override fun restoreTag(path: String, backupPath: String) = try { Id3Writer.restore(File(path), File(backupPath)) } catch (e: Exception) { false }
+    override fun isDir(path: String) = File(path).isDirectory
+    override fun listChildren(path: String): List<String> = File(path).listFiles()?.map { it.path.replace('\\', '/') } ?: emptyList()
 }
 
-@Serializable enum class OpType { MKDIR, MOVE, COPY, WRITE, TAG }
+@Serializable enum class OpType { MKDIR, MOVE, COPY, WRITE, TAG, RMDIR }
 
 @Serializable
 data class JournalOp(
@@ -176,6 +180,27 @@ class Executor(private val fs: FileOps, private val clock: () -> Long = { System
         return ApplyResult(Journal(journalId, clock(), ops), moved, copied, failures)
     }
 
+    /**
+     * מוחק תיקיות ריקות (גם כאלה שנשארו ריקות אחרי שתיקיות המשנה שלהן נמחקו). תיקיות השורש עצמן נשארות.
+     * כל מחיקה נרשמת כ-RMDIR ביומן, וביטול יוצר אותה מחדש.
+     */
+    fun cleanEmptyDirs(roots: List<String>, protectedName: (String) -> Boolean = { false }, journalId: String = "clean-" + clock(), onOp: (JournalOp) -> Unit = {}): Journal {
+        val ops = ArrayList<JournalOp>()
+        fun visit(dir: String, isRoot: Boolean): Boolean {
+            var empty = true
+            for (k in fs.listChildren(dir)) {
+                if (fs.isDir(k)) {
+                    if (protectedName(k.substringAfterLast('/'))) { empty = false; continue }
+                    if (!visit(k, false)) empty = false
+                } else empty = false
+            }
+            if (empty && !isRoot && fs.rmdirIfEmpty(dir)) { val op = JournalOp(OpType.RMDIR, dir); ops.add(op); onOp(op); return true }
+            return empty && isRoot
+        }
+        roots.forEach { visit(it.trimEnd('/'), true) }
+        return Journal(journalId, clock(), ops)
+    }
+
     /** מחזיר הכל למצב הקודם, בסדר הפוך. פעולה שאי אפשר להחזיר בבטחה מדולגת ומדווחת. */
     fun rollback(journal: Journal): RollbackResult {
         var restored = 0
@@ -200,6 +225,7 @@ class Executor(private val fs: FileOps, private val clock: () -> Long = { System
                     if (ok) restored++ else skipped.add("שחזור רשימת השמעה נכשל: ${op.path}")
                 }
                 OpType.MKDIR -> fs.rmdirIfEmpty(op.path)
+                OpType.RMDIR -> if (fs.mkdirs(op.path)) restored++ else skipped.add("שחזור תיקייה נכשל: ${op.path}")
                 OpType.TAG -> if (fs.restoreTag(op.path, op.to!!)) restored++ else skipped.add("שחזור תגיות נכשל: ${op.path}")
             }
         }

@@ -5,6 +5,9 @@ import android.os.Build
 import android.os.Environment
 import il.songsorter.core.AlbumMode
 import il.songsorter.core.AlphaMode
+import il.songsorter.core.CommunityApplied
+import il.songsorter.core.CommunityPacks
+import il.songsorter.core.ContributionPack
 import il.songsorter.core.DuetPolicy
 import il.songsorter.core.JournalOp
 import il.songsorter.core.LearnedEntry
@@ -31,6 +34,8 @@ data class AppSettings(
     /** להציע בסוף סידור לשלוח את מה שנלמד לשרת הקהילה (תמיד באישור). */
     val askToShare: Boolean = true,
     val autoMode: Boolean = false,
+    /** להשתמש ברשימת הזמרים שהורדה מהקהילה (תמיד "לבדיקה"). מתג כיבוי. */
+    val useCommunity: Boolean = true,
 ) {
     fun toPlanSettings() = PlanSettings(
         destRoot = destRoot, alpha = alpha, albums = albums, naming = naming,
@@ -58,6 +63,7 @@ class Prefs(ctx: Context) {
         theme = sp.getInt("theme", 0),
         askToShare = sp.getBoolean("askToShare", true),
         autoMode = sp.getBoolean("autoMode", false),
+        useCommunity = sp.getBoolean("useCommunity", true),
     )
 
     fun save(s: AppSettings) {
@@ -75,6 +81,7 @@ class Prefs(ctx: Context) {
             .putInt("theme", s.theme)
             .putBoolean("askToShare", s.askToShare)
             .putBoolean("autoMode", s.autoMode)
+            .putBoolean("useCommunity", s.useCommunity)
             .apply()
     }
 }
@@ -95,28 +102,72 @@ object Roots {
     fun hasAllFilesAccess(): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager()
 }
 
-/** מאגר הזמרים: קובץ מצורף + מה שהמשתמש למד (נטען מחדש מ-learned.json בכל הפעלה). */
-class Library(private val ctx: Context) {
-    val db: SingerDb = SingerDb.fromCsv(ctx.assets.open("singers.csv").readBytes().toString(Charsets.UTF_8)).also {
-        // רשימה משלימה לא מאומתת: זמרים מזוהים אבל תמיד "לבדיקה" עד אישור
-        it.addReviewCsv(ctx.assets.open("singers_review.csv").readBytes().toString(Charsets.UTF_8))
-        it.addKnownSongsCsv(ctx.assets.open("known_songs.csv").readBytes().toString(Charsets.UTF_8))
-    }
+/** מאגר הזמרים: קובץ מצורף + מה שהמשתמש למד (נטען מחדש מ-learned.json בכל הפעלה) + רשימת הקהילה (לבדיקה בלבד). */
+class Library(private val ctx: Context, useCommunity: Boolean) {
     private val learnedFile = File(ctx.filesDir, "learned.json")
     var learned: LearnedStore = if (learnedFile.isFile) LearnedStore.fromJson(learnedFile.readText()) else LearnedStore()
         private set
+    val community = CommunityStore(ctx)
+    /** כמה שמות מרשימת הקהילה נטענו בפועל (0 כשהמתג כבוי או שאין רשימה). */
+    var communityApplied: CommunityApplied? = null
+        private set
+    var db: SingerDb = build(useCommunity)
+        private set
 
-    init {
+    private fun build(useCommunity: Boolean): SingerDb {
+        val d = SingerDb.fromCsv(ctx.assets.open("singers.csv").readBytes().toString(Charsets.UTF_8))
+        // רשימה משלימה לא מאומתת: זמרים מזוהים אבל תמיד "לבדיקה" עד אישור
+        d.addReviewCsv(ctx.assets.open("singers_review.csv").readBytes().toString(Charsets.UTF_8))
+        d.addKnownSongsCsv(ctx.assets.open("known_songs.csv").readBytes().toString(Charsets.UTF_8))
         learned.entries.forEach { e ->
             when (e.kind) {
-                LearnedEntry.Kind.NEW_SINGER -> db.addSinger(e.singer)
-                LearnedEntry.Kind.ALIAS -> db.addAlias(e.text, e.singer)
+                LearnedEntry.Kind.NEW_SINGER -> d.addSinger(e.singer)
+                LearnedEntry.Kind.ALIAS -> d.addAlias(e.text, e.singer)
                 LearnedEntry.Kind.CORRECTION -> {}
             }
         }
+        // אחרון: לא דורס שום דבר מאומת או נלמד
+        communityApplied = if (useCommunity) community.current()?.let { CommunityPacks.apply(d, it) } else null
+        return d
     }
 
+    /** בונה את המאגר מחדש (אחרי עדכון, ביטול, או שינוי המתג). */
+    fun rebuild(useCommunity: Boolean) { db = build(useCommunity) }
+
     fun update(store: LearnedStore) { learned = store; learnedFile.writeText(store.toJson()) }
+}
+
+data class CommunityInfo(val names: Int, val updatedAt: Long, val hasPrevious: Boolean)
+
+/**
+ * רשימת הקהילה על המכשיר: הגרסה הנוכחית והקודמת (לביטול). נשמרת אחרי בדיקה, ונבדקת שוב בכל טעינה,
+ * כך שגם קובץ שהשתבש לא נטען.
+ */
+class CommunityStore(ctx: Context) {
+    private val dir = File(ctx.filesDir, "community").apply { mkdirs() }
+    private val cur = File(dir, "pack.json")
+    private val prev = File(dir, "pack.prev.json")
+
+    private fun read(f: File): ContributionPack? =
+        if (f.isFile) CommunityPacks.parse(runCatching { f.readBytes() }.getOrDefault(ByteArray(0))).pack else null
+
+    fun current(): ContributionPack? = read(cur)
+
+    fun info(): CommunityInfo? = current()?.let { CommunityInfo(it.newSingers.size + it.aliases.size, cur.lastModified(), prev.isFile) }
+
+    /** שומר חבילה נקייה כנוכחית; הנוכחית הקודמת נשמרת לביטול. כתיבה לקובץ זמני ואז החלפה. */
+    fun save(pack: ContributionPack) {
+        val tmp = File(dir, "pack.tmp")
+        tmp.writeText(pack.toJson())
+        if (cur.isFile) { prev.delete(); cur.renameTo(prev) }
+        if (!tmp.renameTo(cur)) { tmp.copyTo(cur, overwrite = true); tmp.delete() }
+    }
+
+    /** חוזר לגרסה הקודמת (או ללא רשימה בכלל, אם זה היה העדכון הראשון). */
+    fun undo() {
+        cur.delete()
+        if (prev.isFile) prev.renameTo(cur)
+    }
 }
 
 data class JournalInfo(val id: String, val file: File, val createdAt: Long, val moves: Int, val copies: Int, val tags: Int, val rolledBack: Boolean)

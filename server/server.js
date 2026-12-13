@@ -57,5 +57,16 @@ if (require.main === module) {
   const port = Number(process.env.PORT || 8787);
   const dbPath = process.env.DB_PATH || require('node:path').join(__dirname, 'data', 'community.db');
   require('node:fs').mkdirSync(require('node:path').dirname(dbPath), { recursive: true });
-  createServer(store.open(dbPath)).listen(port, () => console.log(`community server on :${port}`));
+  (async () => {
+    const db = store.open(dbPath);
+    // גיבוי ל-GitHub (אופציונלי): רק כשמוגדרים GITHUB_TOKEN ו-BACKUP_REPO בסביבת השרת
+    if (process.env.GITHUB_TOKEN && process.env.BACKUP_REPO) {
+      const backup = require('./backup');
+      try {
+        await backup.start(db, new backup.GithubBackup({ token: process.env.GITHUB_TOKEN, repo: process.env.BACKUP_REPO }));
+        console.log('backup enabled');
+      } catch (e) { console.log('backup disabled: bad configuration'); }
+    }
+    createServer(db).listen(port, () => console.log(`community server on :${port}`));
+  })();
 }

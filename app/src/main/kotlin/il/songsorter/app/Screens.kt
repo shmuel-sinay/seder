@@ -721,6 +721,15 @@ private fun MoreScreen(vm: AppViewModel) {
             SwitchRow("להפריד לפי אורך (ניסיוני)", "קטעים קצרים, רינגטונים ומחרוזות ארוכות בתיקיות נפרדות", s.separateByLength) { v -> vm.update { it.copy(separateByLength = v) } }
         }
 
+        Label("רמת ודאות")
+        Panel {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Text("מאומת: מ-${Math.round(s.autoThreshold * 100)}%", style = MaterialTheme.typography.bodyLarge)
+                Text("קבצים בוודאות כזאת ומעלה מאושרים אוטומטית. מתחת לזה הם 'לבדיקה'. ככל שהסף גבוה יותר, יש יותר בדיקה ידנית.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Slider(value = s.autoThreshold.toFloat(), onValueChange = { v -> vm.update { it.copy(autoThreshold = (Math.round(v * 20) / 20.0).coerceIn(0.6, 0.95)) } }, valueRange = 0.6f..0.95f)
+            }
+        }
+
         Label("תיקיות שהאפליקציה מדלגת עליהן")
         Panel {
             Text("הקלטות שיחה, וואטסאפ, טלגרם, רינגטונים והתראות מדולגים תמיד. אפשר להוסיף עוד תיקיות.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

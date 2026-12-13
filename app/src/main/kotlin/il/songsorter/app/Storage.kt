@@ -36,10 +36,13 @@ data class AppSettings(
     val autoMode: Boolean = false,
     /** להשתמש ברשימת הזמרים שהורדה מהקהילה (תמיד "לבדיקה"). מתג כיבוי. */
     val useCommunity: Boolean = true,
+    /** מ"מאומת" ומעלה: מאושר אוטומטית בלי בדיקה. מתחת: לבדיקה. */
+    val autoThreshold: Double = 0.8,
 ) {
     fun toPlanSettings() = PlanSettings(
         destRoot = destRoot, alpha = alpha, albums = albums, naming = naming,
         duets = duets, separateByLength = separateByLength, unknown = unknown,
+        autoThreshold = autoThreshold,
     )
 }
 
@@ -64,6 +67,7 @@ class Prefs(ctx: Context) {
         askToShare = sp.getBoolean("askToShare", true),
         autoMode = sp.getBoolean("autoMode", false),
         useCommunity = sp.getBoolean("useCommunity", true),
+        autoThreshold = sp.getFloat("autoThreshold", 0.8f).toDouble(),
     )
 
     fun save(s: AppSettings) {
@@ -82,6 +86,7 @@ class Prefs(ctx: Context) {
             .putBoolean("askToShare", s.askToShare)
             .putBoolean("autoMode", s.autoMode)
             .putBoolean("useCommunity", s.useCommunity)
+            .putFloat("autoThreshold", s.autoThreshold.toFloat())
             .apply()
     }
 }

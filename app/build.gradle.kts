@@ -48,10 +48,10 @@ android {
         val shared = signingConfigs.findByName("shared")
         debug { applicationIdSuffix = ".dev"; if (shared != null) signingConfig = shared }
         release {
-            // R8 מקטין את ה-APK מ-~25MB ל-~2.5MB, אבל ביומן ובתרומות יש סידרוּת (kotlinx.serialization) שעוד לא נבדקה
-            // אחרי כיווץ על מכשיר. עד אז המהדורה לא מכווצת: אותו קוד בדיוק שנבדק על המכשיר (סידור ושחזור).
-            isMinifyEnabled = project.findProperty("minify") == "true"
-            isShrinkResources = project.findProperty("minify") == "true"
+            // R8 פעיל כברירת מחדל. הסידרוּת (kotlinx.serialization) מוגנת ב-proguard-rules.pro ונבדקה על אמולטור
+            // (סריקה, סידור ושחזור). לכיבוי: -Pminify=false
+            isMinifyEnabled = project.findProperty("minify") != "false"
+            isShrinkResources = project.findProperty("minify") != "false"
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = shared ?: signingConfigs.getByName("debug")
             (project.findProperty("appIdSuffix") as String?)?.let { applicationIdSuffix = it }

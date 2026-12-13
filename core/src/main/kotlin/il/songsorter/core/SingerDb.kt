@@ -93,6 +93,9 @@ class SingerDb {
 
     fun lookup(text: String): String? = aliasToCanon[Text.key(text)]
 
+    /** מה שהמשתמש הקליד כזמר: השם הקנוני אם הוא במאגר, אחרת הטקסט עצמו כשם חדש. null כשהשדה ריק. */
+    fun resolveTyped(input: String): String? = input.trim().ifBlank { null }?.let { lookup(it) ?: it }
+
     private var tokenCache: List<Triple<List<String>, String, String>>? = null
 
     private fun aliasTokens(): List<Triple<List<String>, String, String>> =

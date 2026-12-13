@@ -24,7 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -502,7 +505,12 @@ private fun SingerDialog(db: SingerDb, items: List<PlanItem>, onDismiss: () -> U
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     chosen.forEach { s -> InputChip(selected = true, onClick = { chosen.remove(s) }, label = { Text(s) }, trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) }) }
                 }
-                OutlinedTextField(query, { query = it }, label = { Text("חיפוש או שם חדש") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    query, { query = it }, label = { Text("חיפוש או שם חדש") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
+                    // "סיום" במקלדת מוסיף את מה שהוקלד (במסך קטן ההצעות מוסתרות על ידי המקלדת)
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { db.resolveTyped(query)?.let { n -> if (n !in chosen && chosen.size < 3) chosen.add(n) }; query = "" }),
+                )
                 suggestions.forEach { s -> TextButton(onClick = { if (s !in chosen && chosen.size < 3) chosen.add(s); query = "" }) { Text(s) } }
                 if (query.isNotBlank() && suggestions.none { Text.key(it) == Text.key(query) }) {
                     TextButton(onClick = { if (chosen.size < 3) chosen.add(query.trim()); query = "" }) { Text("הוסף \"${query.trim()}\" כזמר חדש") }

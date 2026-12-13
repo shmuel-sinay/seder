@@ -42,4 +42,11 @@ class ReviewDbTest {
         assertFalse(d.isSurname("נושאים"))
         assertTrue(d.isFirstName("מרדכי"))
     }
+
+    @Test fun typedSingerResolvesToKnownCanonicalOrStaysNewOrNullWhenBlank() {
+        val d = SingerDb.fromCsv("מרדכי בן דוד,מרדכי בן דוד\nמבד,מרדכי בן דוד\n")
+        assertEquals("מרדכי בן דוד", d.resolveTyped("  מבד "))
+        assertEquals("Dana Tester", d.resolveTyped(" Dana Tester "))
+        assertEquals(null, d.resolveTyped("   "))
+    }
 }

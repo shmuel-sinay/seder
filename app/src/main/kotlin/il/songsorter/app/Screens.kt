@@ -55,6 +55,7 @@ private enum class Tab(val label: String, val icon: ImageVector) {
 
 /** מבודד כיוון: שם קובץ כמו "01.mp3" או נתיב מעורב לא יתהפך בתוך טקסט RTL. */
 private fun iso(t: String) = "⁨$t⁩"
+private fun isoPath(t: String) = il.songsorter.core.Text.bidiPath(t)
 
 private fun bucketColor(b: Bucket) = when (b) {
     Bucket.READY -> StatusColors.ready; Bucket.REVIEW -> StatusColors.review
@@ -500,7 +501,7 @@ private fun SingerDialog(db: SingerDb, items: List<PlanItem>, onDismiss: () -> U
         title = { Text(if (items.size == 1) "מי הזמר?" else "הגדרת זמר ל-${items.size} קבצים") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                if (items.size == 1) Text(iso(items[0].parsed.track.path), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (items.size == 1) Text(isoPath(items[0].parsed.track.path), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     chosen.forEach { s -> InputChip(selected = true, onClick = { chosen.remove(s) }, label = { Text(s) }, trailingIcon = { Icon(Icons.Default.Close, null, Modifier.size(16.dp)) }) }
@@ -734,37 +735,37 @@ private fun MoreScreen(vm: AppViewModel) {
 // ------------------------------------------------------------------ בורר תיקיות/קבצים
 
 @Composable
-private fun FolderPicker(start: String, roots: List<String>, files: Boolean = false, onDismiss: () -> Unit, onPick: (String) -> Unit) {
+private fun FolderPicker(start: String, roots: List<String>, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var dir by remember { mutableStateOf(File(start).let { if (it.isDirectory) it else File(roots.first()) }) }
     var creating by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var createError by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableStateOf(0) }
     val children = remember(dir, refresh) {
-        (dir.listFiles() ?: emptyArray()).filter { (it.isDirectory && !it.name.startsWith(".")) || (files && it.isFile && it.extension.equals("json", true)) }
+        (dir.listFiles() ?: emptyArray()).filter { (it.isDirectory && !it.name.startsWith(".")) }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
     }
     AlertDialog(
         onDismissRequest = onDismiss, shape = MaterialTheme.shapes.large,
-        title = { Text(if (files) "בחירת קובץ חבילה" else "בחירת תיקייה") },
+        title = { Text("בחירת תיקייה") },
         text = {
             Column {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     roots.forEachIndexed { i, r -> AssistChip(onClick = { dir = File(r) }, label = { Text(if (i == 0) "זיכרון" else "SD") }, leadingIcon = { Icon(if (i == 0) Icons.Default.Storage else Icons.Default.SdCard, null, Modifier.size(16.dp)) }) }
                 }
-                Text(iso(dir.path), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                Text(isoPath(dir.path), Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
                 LazyColumn(Modifier.heightIn(max = 340.dp)) {
                     item { dir.parentFile?.let { p -> ListRow(Icons.AutoMirrored.Filled.ArrowBack, "למעלה", onClick = { dir = p }) } }
                     items(children, key = { it.path }) { f ->
-                        ListRow(if (f.isDirectory) Icons.Default.Folder else Icons.Default.Description, iso(f.name), onClick = { if (f.isDirectory) dir = f else onPick(f.path) })
+                        ListRow(Icons.Default.Folder, iso(f.name), onClick = { dir = f })
                     }
                 }
             }
         },
-        confirmButton = { if (!files) Button(onClick = { onPick(dir.path.replace('\\', '/')) }) { Text("בחר תיקייה זו") } },
+        confirmButton = { Button(onClick = { onPick(dir.path.replace('\\', '/')) }) { Text("בחר תיקייה זו") } },
         dismissButton = {
             Row {
-                if (!files) TextButton(onClick = { creating = true; newName = ""; createError = null }) { Icon(Icons.Default.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("תיקייה חדשה") }
+                TextButton(onClick = { creating = true; newName = ""; createError = null }) { Icon(Icons.Default.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("תיקייה חדשה") }
                 TextButton(onClick = onDismiss) { Text("ביטול") }
             }
         },
@@ -774,7 +775,7 @@ private fun FolderPicker(start: String, roots: List<String>, files: Boolean = fa
             onDismissRequest = { creating = false }, shape = MaterialTheme.shapes.large, title = { Text("תיקייה חדשה") },
             text = {
                 Column {
-                    Text(iso(dir.path), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(isoPath(dir.path), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedTextField(newName, { newName = it; createError = null }, label = { Text("שם התיקייה") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                     if (createError != null) Text(createError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
@@ -853,7 +854,7 @@ private fun TrackDetail(vm: AppViewModel, item: PlanItem, destRoot: String, onCl
                     Label("מה כתוב בקובץ")
                     Panel {
                         DetailRow("שם קובץ", iso(t.fileName))
-                        Divider(); DetailRow("תיקייה", iso(t.folderPath))
+                        Divider(); DetailRow("תיקייה", isoPath(t.folderPath))
                         Divider(); DetailRow("תגית שם שיר", t.tagTitle ?: "אין")
                         Divider(); DetailRow("תגית זמר", t.tagArtist ?: "אין")
                         if (t.tagAlbumArtist != null) { Divider(); DetailRow("תגית זמר אלבום", t.tagAlbumArtist!!) }

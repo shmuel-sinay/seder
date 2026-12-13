@@ -7,6 +7,10 @@ import java.nio.charset.CodingErrorAction
 
 /** כלי טקסט: נרמול לצורכי התאמה, תיקון ג'יבריש, ניקוי שמות קבצים. */
 object Text {
+    /** נתיב לתצוגה בממשק RTL: כיוון כללי משמאל לימין, וכל קטע מבודד כדי שעברית ולועזית לא יתערבבו. */
+    fun bidiPath(path: String): String =
+        "⁦" + path.replace('\\', '/').split('/').joinToString("/") { if (it.isEmpty()) it else "⁨$it⁩" } + "⁩"
+
     private val NIQQUD = Regex("[\\u0591-\\u05C7]")
     private val QUOTES = Regex("[\"'`‘’“”׳״´]")
     private val SEPARATORS = Regex("[._\\-–—‒,;:|/\\\\()\\[\\]{}]+")

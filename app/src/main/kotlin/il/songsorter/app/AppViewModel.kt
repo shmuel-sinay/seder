@@ -266,14 +266,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun exportReport(): String? = runCatching {
-        val p = lastReportPlan ?: plan ?: return null
-        val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).path).apply { mkdirs() }
-        val f = File(dir, "songsorter-report-${System.currentTimeMillis()}.txt")
-        f.writeText(Report.build(p, lastResult, DateFormat.getDateTimeInstance().format(Date())))
-        f.path
-    }.getOrNull()
-
     /** מרענן את מאגר המדיה של אנדרואיד כדי שנגנים יראו מיד את המיקומים החדשים ולא יחזיקו קבצים ישנים. */
     private fun rescan(paths: List<String>) {
         val files = paths.filter { it.contains('.') }.distinct().toTypedArray()

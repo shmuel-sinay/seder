@@ -58,6 +58,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var lastResult by mutableStateOf<ApplyResult?>(null)
         private set
+    /** כמה קבצים נשארו במקום אחרי הסידור (לבדיקה או לא מזוהים). */
+    var leftBehind by mutableStateOf(0)
+        private set
     var message by mutableStateOf<String?>(null)
     var history by mutableStateOf(journals.list())
         private set
@@ -195,6 +198,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             history = journals.list()
             lastReportPlan = p
+            leftBehind = p.items.count { !(it.approved && !it.inPlace) }
             lastResult = result
             plan = null; parsed = emptyList(); tracks = emptyList()
             busy = Busy.None

@@ -21,6 +21,8 @@ data class TrackInfo(
     val folderPath: String get() = path.substringBeforeLast('/', "")
     val folderName: String get() = folderPath.substringAfterLast('/')
     val parentFolderName: String get() = folderPath.substringBeforeLast('/', "").substringAfterLast('/')
+    /** מזהה סרטון יוטיוב בסוף שם הקובץ ("[dQw4w9WgXcQ]"): אותו מזהה = אותה הקלטה, גם אם השם שונה. */
+    val youtubeId: String? get() = Regex("""\[([A-Za-z0-9_-]{11})\]""").findAll(stem).lastOrNull()?.groupValues?.get(1)
     val ancestorFolderName: String get() = folderPath.substringBeforeLast('/', "").substringBeforeLast('/', "").substringAfterLast('/')
 }
 
@@ -29,7 +31,7 @@ enum class Kind(val label: String) { SONG("שיר"), RINGTONE("רינגטון א
 enum class Signal(val label: String) {
     TAG_ARTIST("תגית זמר"), TAG_ALBUM_ARTIST("תגית זמר אלבום"), FILENAME("שם הקובץ"),
     FILENAME_FUZZY("שם הקובץ (כתיב דומה)"), FILENAME_LOOSE("שם הקובץ (בתוך טקסט)"), FILENAME_NEW("שם הקובץ (חלק בשמות שאינם במאגר)"), LATIN("שם לועזי"),
-    FOLDER("שם התיקייה"), ACOUSTIC("התאמה אקוסטית לשיר מזוהה"), CONTEXT("שאר הקבצים בתיקייה"), USER("בחירה שלך"), TAG_UNKNOWN("תגית זמר לא מוכר"),
+    FOLDER("שם התיקייה"), ACOUSTIC("התאמה אקוסטית לשיר מזוהה"), CONTEXT("שאר הקבצים בתיקייה"), USER("בחירה שלך"), TAG_UNKNOWN("תגית זמר לא מוכר"), CHANNEL("שם הערוץ (התיקייה)"),
 }
 
 data class ParsedTrack(
@@ -44,6 +46,8 @@ data class ParsedTrack(
     val conflict: Boolean = false,
     /** שמות זמרים בקובץ שלא קיימים במאגר (ייתכן שהם זמרים חדשים). */
     val newNames: List<String> = emptyList(),
+    /** שמות באותיות לועזיות שנמצאו בקובץ (ללא התאמה במאגר): משמשים לאיחוד עם אותו שם בעברית שמופיע באצווה. */
+    val latinNames: List<String> = emptyList(),
 )
 
 object AudioKinds {
@@ -98,9 +102,79 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         return sb.toString()
     }
 
+    private class Channel(val core: String, val hebrew: String, val latin: String, val isLabel: Boolean, val isGeneric: Boolean, val official: Boolean, val rest: String, val joinsRest: Boolean = false)
+
+    /**
+     * קבצי יוטיוב נקראים "שם הערוץ - שם השיר", והערוץ הוא גם שם התיקייה. אם השם מתחיל בשם התיקייה, מפרידים אותו.
+     * הערוץ הוא אחרי זה רמז לזמר, לא הזמר: הוא יכול להיות חברת הפקה, שם כללי ("מוזיקה ישראלית"), או משתמש שהעלה.
+     */
+    private fun channelOf(t: TrackInfo, base: String): Channel? {
+        val folder = cleanName(t.folderName)
+        val words = ChannelWords.words(folder)
+        if (words.isEmpty()) return null
+        val pat = Regex("^\\s*" + words.joinToString("[^\\p{L}\\p{N}]+") { Regex.escape(it) } + "(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+        val m = pat.find(base) ?: return null
+        var rest = base.substring(m.range.last + 1).trim().trimStart('-', '\u2013', '\u2014', '|', ':', '.', ' ').trim()
+        // שארית קטועה של שם הערוץ בסוף השם (נחתך באורך מקסימלי של שם קובץ): "... -- צבעים הפ"
+        val parts = rest.split(Regex("""\s+[-\u2013\u2014]\s+""")).toMutableList()
+        val fk = Text.key(folder)
+        if (parts.size > 1) {
+            val tail = ChannelWords.words(parts.last())
+            val fw = words
+            val truncated = tail.isNotEmpty() && tail.size <= fw.size &&
+                tail.dropLast(1).withIndex().all { (i, w) -> Text.key(w) == Text.key(fw[i]) } &&
+                Text.key(fw[tail.lastIndex]).startsWith(Text.key(tail.last())) && Text.key(tail.last()) != Text.key(fw[tail.lastIndex]) &&
+                Text.key(parts.last()).length >= 3
+            if (truncated) { parts.removeAt(parts.lastIndex); rest = parts.joinToString(" - ") }
+        }
+        // הערוץ מצטרף לזמרים שבשם ("ישי ריבו ומוטי שטיינמץ - ..."): אחרי שם הערוץ בא מחבר ולא מפריד
+        val after = base.substring(m.range.last + 1)
+        val join = Regex("""^\s*(?:ו(?=\S)|[&+,]\s*|\s(?:ft|feat)\.?\s)""", RegexOption.IGNORE_CASE).find(after)
+        val joins = join != null
+        if (joins) rest = after.substring(join!!.range.last + 1).trim()
+        val officialRx = Regex("(?i)\\b(?:הערוץ הרשמי|הערוץ|הרשמי|official channel|official|vevo|topic)\\b")
+        val official = officialRx.containsMatchIn(folder)
+        val core = folder.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ").replace(officialRx, " ").replace(Regex("""\s+"""), " ").trim().trim('-', '\u2013', ' ')
+        val toks = ChannelWords.words(core)
+        val heb = toks.filter { Text.hebrewCount(it) > 0 }.joinToString(" ")
+        val lat = toks.filter { Text.hebrewCount(it) == 0 && it.any(Char::isLetter) }.joinToString(" ")
+        return Channel(core, heb, lat, toks.any { it.lowercase() in ChannelWords.label }, toks.any { it.lowercase() in ChannelWords.generic }, official, rest, joins)
+    }
+
+    /** שם הערוץ כזמר: מוכר במאגר (ודאות גבוהה), או שם חדש שנראה כשם אדם. לא חברת הפקה ולא שם כללי. */
+    private fun channelSinger(ch: Channel): Pair<String, Boolean>? {
+        if (ch.isLabel || ch.isGeneric) return null
+        if (ch.hebrew.isNotBlank()) {
+            val sc = db.scan(ch.hebrew)
+            if (sc.hits.isNotEmpty() && sc.coverage >= 0.99) return sc.hits.first().singer to true
+        }
+        if (ch.latin.isNotBlank()) db.scanLatin(ch.latin).firstOrNull()?.let { return it.singer to true }
+        val name = ch.hebrew.ifBlank { ch.latin.ifBlank { ch.core } }
+        val toks = name.split(' ').filter { it.isNotEmpty() }
+        if (toks.size !in 1..3 || name.any(Char::isDigit) || NoiseRules.isNoisePhrase(name)) return null
+        return name to false
+    }
+
+    /** אם החלק הראשון אחרי הערוץ הוא שוב שם הערוץ ("עקיבא - Akiva - עקיבא - יש בך הכל"), מחזיר את הכותרת בלי השם. */
+    private fun leadingRepeat(rest: String, ch: Channel): String? {
+        val keys = listOf(ch.hebrew, ch.core, ch.latin).filter { it.isNotBlank() }.map(Text::key).toSet()
+        val parts = rest.split(Regex("""\s+[-\u2013\u2014|]\s+""")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (parts.size >= 2 && Text.key(parts[0]) in keys) return parts.drop(1).joinToString(" - ")
+        val heb = ch.hebrew
+        if (heb.isNotBlank() && parts.size == 1 && Text.key(rest).startsWith(Text.key(heb) + " ")) {
+            val w = ChannelWords.words(heb).size
+            val toks = rest.trim().split(Regex("""\s+"""))
+            if (toks.size > w) return toks.drop(w).joinToString(" ")
+        }
+        return null
+    }
+
     fun cleanName(raw: String): String {
-        var s = Text.normalizeSpaces(Text.fixMojibake(raw))
+        var s = Text.normalizeSpaces(Text.normalizeSymbols(Text.fixMojibake(raw)))
         s = fixUnderscores(s).replace(site, " ").replace(bullets, " - ")
+        s = s.replace(Regex("""\s*\[[A-Za-z0-9_-]{11}\]"""), " ")          // מזהה יוטיוב
+        s = s.replace(Regex("""\s*\((?:[2-9]|1\d)\)\s*$"""), " ")            // " (2)" אחרי העתקה
+        s = s.replace(Regex("""\s*-{2,}\s*"""), " - ").replace(Regex("""(?:\s-)+\s"""), " - ")  // "--" ו"- -"
         repeat(2) { s = s.replace(junkParen, " ") }
         s = s.replace(leadingNumber, "")
         s = NoiseRules.strip(s)
@@ -115,8 +189,11 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         val evidence = ArrayList<Evidence>()
 
         // שם קובץ
-        val base = cleanName(t.stem)
+        val base0 = cleanName(t.stem)
+        val ch = channelOf(t, base0)
+        val base = ch?.rest?.takeIf { it.isNotBlank() } ?: base0
         val fn = analyzer.analyze(base)
+        var channelTitle: String? = null
         when {
             fn.singers.isEmpty() -> {}
             fn.source == NameSource.LATIN -> evidence += Evidence(fn.singers, Signal.LATIN, 0.65)
@@ -125,6 +202,27 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
             fn.hasNew -> evidence += Evidence(fn.singers, Signal.FILENAME_NEW, 0.7)
             fn.fuzzy -> evidence += Evidence(fn.singers, Signal.FILENAME_FUZZY, 0.62)
             else -> evidence += Evidence(fn.singers, Signal.FILENAME, 0.85)
+        }
+
+        // ערוץ שהוא זמר מוכר ומצטרף לזמרים שבשם ("ישי ריבו ומוטי שטיינמץ"): הוא הזמר הראשון
+        if (ch != null && ch.joinsRest && fn.singers.isNotEmpty()) {
+            val cs = channelSinger(ch)
+            if (cs != null && cs.second && cs.first !in fn.singers) evidence += Evidence(listOf(cs.first) + fn.singers, Signal.FILENAME, 0.85)
+        }
+        // ערוץ: רק כשבשאר השם אין זמר
+        if (fn.singers.isEmpty() && ch != null) {
+            val cs = channelSinger(ch)
+            if (cs != null) {
+                val repeat = leadingRepeat(base, ch)
+                val score = when {
+                    cs.second && repeat != null -> 0.85
+                    cs.second -> 0.75
+                    ch.official || repeat != null -> 0.6
+                    else -> 0.5
+                }
+                evidence += Evidence(listOf(cs.first), Signal.CHANNEL, score)
+                channelTitle = (repeat ?: fn.title).ifBlank { base }
+            }
         }
 
         // תגיות
@@ -139,6 +237,7 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         fun tagEvidence(raw: String?, signal: Signal, score: Double) {
             val v = raw?.let { Text.fixMojibake(it).trim() }
             if (isJunk(v)) return
+            if (ch != null && (channelSinger(ch)?.second != true) && Text.key(v!!) in setOf(Text.key(ch.core), Text.key(cleanName(t.folderName)))) return
             val scan = db.scan(v!!)
             if (scan.hits.isNotEmpty() && scan.coverage >= 0.7) {
                 val exact = scan.hits.all { it.exact }
@@ -176,7 +275,8 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
             val primary = sorted.first()
             val agreeing = sorted.filter { e -> e.singers.any { it in primary.singers } }
             val disagreeing = sorted.filter { e -> e.singers.none { it in primary.singers } }
-            singers = primary.singers
+            val orderSource = if (primary.signal == Signal.USER) primary else agreeing.maxWithOrNull(compareBy<Evidence>({ it.singers.size }, { it.score }))!!
+            singers = orderSource.singers
             val extra = agreeing.flatMap { it.singers }.distinct().filter { it !in singers }
             if (primary.signal != Signal.USER) singers = singers + extra.filter { s -> agreeing.count { s in it.singers } >= 1 && agreeing.any { it.signal != Signal.CONTEXT && s in it.singers } }
             // ודאות = noisy-OR על המקורות התומכים
@@ -196,17 +296,18 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         confidence = confidence.coerceIn(0.0, 0.99).let { if (override != null && override.isNotEmpty()) 1.0 else it }
 
         // כותרת: תגית אם קיימת, אחרת מהשם. בלי השם של הזמר עצמו.
-        var title = titleFromTag ?: fn.title
+        var title = titleFromTag ?: channelTitle ?: fn.title
         title = title.ifBlank { fn.title }.ifBlank { base }.ifBlank { t.stem }
         if (title.isBlank()) title = t.stem
 
+        val latinNames = if (singers.isEmpty()) Regex("""[A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*)+""").findAll(fn.aux.ifBlank { base0 } + " " + (ch?.latin ?: "")).map { it.value.trim() }.distinct().toList() else emptyList()
         val album = t.tagAlbum?.let { Text.fixMojibake(it).trim() }?.takeUnless { isJunk(it) }
         // סולנים לפני הרכבים (מקהלות, להקות), כדי שהתיקייה תיקרא על שם הזמר
         singers = singers.filterNot(::isEnsemble) + singers.filter(::isEnsemble)
         val newNames = singers.filter { db.lookup(it) == null || Text.key(it) in batchKeys }
         val hasNewName = newNames.isNotEmpty()
         if (hasNewName && !(override != null && override.isNotEmpty())) confidence = minOf(confidence, 0.7)
-        return ParsedTrack(t, singers, title.trim(), album, confidence, AudioKinds.classify(t.durationSec), reasons, unknownNew || hasNewName, conflict, newNames)
+        return ParsedTrack(t, singers, title.trim(), album, confidence, AudioKinds.classify(t.durationSec), reasons, unknownNew || hasNewName, conflict, newNames, latinNames)
     }
 
     /**
@@ -228,6 +329,18 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
             val overlay = db.copy().also { o -> repeated.forEach { o.addSinger(it) } }
             val learner = SongParser(overlay, repeated.toSet())
             first = first.map { p -> if (p.singers.isEmpty() && overrides[p.track.path] == null) learner.parse(p.track).takeIf { it.singers.isNotEmpty() } ?: p else p }
+        }
+        // אותו זמר בשתי שפות ("Ehud Banai" ו"אהוד בנאי"): מאחדים לפי שלד עיצורים, מול הזמרים שזוהו בביטחון באצווה בלבד
+        val confident = first.filter { it.confidence >= 0.7 }.flatMap { it.singers }.distinct().filter { Text.hebrewCount(it) > 0 && !SongParser.isEnsemble(it) }
+        if (confident.isNotEmpty() && first.any { it.singers.isEmpty() && it.latinNames.isNotEmpty() }) {
+            val byKey = confident.groupBy { db.skeletonKey(it) }.filterValues { it.size == 1 }.mapValues { it.value.first() }
+            first = first.map { p ->
+                if (p.singers.isNotEmpty() || p.latinNames.isEmpty() || overrides[p.track.path] != null) p
+                else {
+                    val hit = p.latinNames.firstNotNullOfOrNull { n -> if (n.count(Char::isLetter) >= 6) byKey[db.skeletonKey(n)] else null }
+                    if (hit != null) parse(p.track, null, listOf(hit)) else p
+                }
+            }
         }
         val byFolder = first.groupBy { it.track.folderPath }
         val contextByFolder = HashMap<String, List<String>>()

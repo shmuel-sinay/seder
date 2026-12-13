@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import il.songsorter.core.AlbumMode
+import il.songsorter.core.AlphaMode
 import il.songsorter.core.DuetPolicy
 import il.songsorter.core.JournalOp
 import il.songsorter.core.LearnedEntry
@@ -18,11 +19,11 @@ import java.io.File
 data class AppSettings(
     val sources: List<String> = emptyList(),
     val destRoot: String = "",
-    val alpha: Boolean = true,
+    val alpha: AlphaMode = AlphaMode.AUTO,
     val albums: AlbumMode = AlbumMode.KEEP_FOLDERS,
     val naming: Naming = Naming.TITLE,
     val duets: DuetPolicy = DuetPolicy.PRIMARY_PLUS_PLAYLIST,
-    val separateByLength: Boolean = true,
+    val separateByLength: Boolean = false,
     val unknown: UnknownPolicy = UnknownPolicy.LEAVE,
     val writeTags: Boolean = false,
     val excluded: List<String> = emptyList(),
@@ -32,7 +33,7 @@ data class AppSettings(
     val autoMode: Boolean = false,
 ) {
     fun toPlanSettings() = PlanSettings(
-        destRoot = destRoot, alphaFolders = alpha, albums = albums, naming = naming,
+        destRoot = destRoot, alpha = alpha, albums = albums, naming = naming,
         duets = duets, separateByLength = separateByLength, unknown = unknown,
     )
 }
@@ -46,11 +47,11 @@ class Prefs(ctx: Context) {
     fun load() = AppSettings(
         sources = sp.getString("sources", "")!!.split('\n').filter { it.isNotBlank() },
         destRoot = sp.getString("destRoot", "")!!,
-        alpha = sp.getBoolean("alpha", true),
+        alpha = enumOf("alphaMode", AlphaMode.AUTO),
         albums = enumOf("albums", AlbumMode.KEEP_FOLDERS),
         naming = enumOf("naming", Naming.TITLE),
         duets = enumOf("duets", DuetPolicy.PRIMARY_PLUS_PLAYLIST),
-        separateByLength = sp.getBoolean("separateByLength", true),
+        separateByLength = sp.getBoolean("separateByLengthV2", false),
         unknown = enumOf("unknown", UnknownPolicy.LEAVE),
         writeTags = sp.getBoolean("writeTags", false),
         excluded = sp.getString("excluded", "")!!.split('\n').filter { it.isNotBlank() },
@@ -64,11 +65,11 @@ class Prefs(ctx: Context) {
         sp.edit()
             .putString("sources", s.sources.joinToString("\n"))
             .putString("destRoot", s.destRoot)
-            .putBoolean("alpha", s.alpha)
+            .putString("alphaMode", s.alpha.name)
             .putString("albums", s.albums.name)
             .putString("naming", s.naming.name)
             .putString("duets", s.duets.name)
-            .putBoolean("separateByLength", s.separateByLength)
+            .putBoolean("separateByLengthV2", s.separateByLength)
             .putString("unknown", s.unknown.name)
             .putBoolean("writeTags", s.writeTags)
             .putString("excluded", s.excluded.joinToString("\n"))

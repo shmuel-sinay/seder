@@ -42,11 +42,15 @@ class NameAnalyzer(private val db: SingerDb) {
      * ציון "דמיון לשם זמר" לחלק: שתיים-שלוש מילים, מילה ראשונה שהיא שם פרטי של זמר במאגר, בלי מילות כותרת ובלי ספרות.
      * משמש רק כשאין התאמה במאגר: מכריע איזה חלק ב"שמאל - ימין" הוא הזמר, ורק אם ההפרש ברור.
      */
-    private fun singerLikeness(part: String): Int {
+    private fun singerLikeness(raw: String): Int {
+        val hasEpithet = ChannelWords.epithet.containsMatchIn(raw.trim())
+        val part = raw.trim().replace(ChannelWords.epithet, "")
         val toks = part.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
         if (toks.isEmpty() || toks.size > 4) return -5
         var score = when (toks.size) { 2, 3 -> 2; 1 -> 0; else -> -2 }
+        if (hasEpithet) score += 5
         if (db.isFirstName(toks[0])) score += 3
+        if (toks.size >= 2 && db.isSurname(toks[1])) score += 2
         if (toks.any { it.trim('"', '\'', ',') in titleWords }) score -= 4
         if (toks.any { t -> t.any(Char::isDigit) }) score -= 3
         return score
@@ -89,7 +93,8 @@ class NameAnalyzer(private val db: SingerDb) {
 
     private val creditSuffix = Regex("""\s+ו?(?:חברים|חבריו|חבורתו|ילדיו|בניו|תזמורתו|להקתו|מקהלתו)$""")
 
-    private fun chunks(part: String) = part.split(listSep).map { it.trim().replace(creditSuffix, "") }.filter { it.isNotEmpty() }.flatMap(::splitAtVav)
+    private fun chunks(part: String) = part.split(listSep).map { it.trim().replace(creditSuffix, "").replace(ChannelWords.epithet, "") }
+        .filter { it.isNotEmpty() && !ChannelWords.isLabelPart(it) }.flatMap(::splitAtVav)
 
     /** שם מוכר לחתיכה: כיסוי מלא, או שם מלא של שתי מילים לפחות ואחריו מילה אחת (שם משפחה שחסר במאגר). */
     private class Known(val scan: Scan, val partial: Boolean)
@@ -160,7 +165,7 @@ class NameAnalyzer(private val db: SingerDb) {
     }
 
     fun analyze(base: String): NameResult {
-        val rawParts = base.split(partSplit).map { it.trim() }.filter { it.isNotEmpty() }
+        val rawParts = base.split(partSplit).map { it.trim() }.filter { it.isNotEmpty() }.filterNot(ChannelWords::isLabelPart)
         if (rawParts.isEmpty()) return NameResult(emptyList(), base, NameSource.NONE)
         val anyHebrew = rawParts.any(::hasHebrew)
 
@@ -225,9 +230,16 @@ class NameAnalyzer(private val db: SingerDb) {
             val scored = main.map { it to singerLikeness(it) }.sortedByDescending { it.second }
             val best = scored[0]
             val second = scored[1]
-            if (best.second >= 4 && best.second - second.second >= 3 && looksLikeName(best.first)) {
-                val rest = main.filter { it != best.first }
-                return NameResult(listOf(best.first), rest.joinToString(" - "), NameSource.UNKNOWN_LIST, hasNew = true, aux = auxText)
+            // "זמר - כותרת" הוא הסדר הנפוץ בהרבה: בתיקו, או כשההפרש קטן אבל הצד הראשון נראה כשם, בוחרים בו (לבדיקה)
+            val first = scored.first { it.first == main[0] }
+            val pick = when {
+                best.second >= 4 && best.second - second.second >= 3 -> best.first
+                first.second >= 3 && first.second >= best.second && looksLikeName(main[0]) && main.size == 2 -> main[0]
+                else -> null
+            }
+            if (pick != null && looksLikeName(pick.replace(ChannelWords.epithet, ""))) {
+                val rest = main.filter { it != pick }
+                return NameResult(listOf(pick.replace(ChannelWords.epithet, "")), rest.joinToString(" - "), NameSource.UNKNOWN_LIST, hasNew = true, aux = auxText)
             }
         }
         return NameResult(emptyList(), main.joinToString(" - "), NameSource.NONE, aux = auxText)

@@ -25,6 +25,22 @@ class SingerDb {
         return Text.key(token) in set
     }
 
+    private var surnameCache: Set<String>? = null
+
+    /** האם המילה מופיעה במאגר כשם משפחה (מילה שאינה ראשונה בשם של זמר כלשהו). */
+    fun isSurname(token: String): Boolean {
+        val set = surnameCache ?: aliasToCanon.keys.flatMap { it.split(' ').drop(1) }.filter { it.length >= 3 }.toSet().also { surnameCache = it }
+        return Text.key(token) in set
+    }
+
+    /**
+     * מפתח שלד עיצורים לשם, בעברית או בלועזית (מילה מילה, עם ב/v/w כאות אחת). שני שמות עם אותו מפתח הם כנראה אותו שם
+     * בשתי שפות (Ehud Banai / אהוד בנאי). בטוח לשימוש רק מול קבוצה קטנה של מועמדים (הזמרים שבאצווה), לא מול כל המאגר.
+     */
+    fun skeletonKey(name: String): String =
+        name.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
+            .joinToString(" ") { w -> if (Text.hebrewCount(w) > 0) heSkeleton(Text.key(w)) else laSkeleton(w) }
+
     fun copy(): SingerDb = SingerDb().also { c -> c.aliasToCanon.putAll(aliasToCanon); c.canonicals.addAll(canonicals) }
     val singers: Set<String> get() = canonicals
 
@@ -38,6 +54,7 @@ class SingerDb {
         skeletonIndex = null
         tokenCache = null
         firstNameCache = null
+        surnameCache = null
     }
 
     fun addSinger(name: String) = addAlias(name, name)

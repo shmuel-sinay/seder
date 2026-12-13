@@ -22,6 +22,24 @@ object Text {
      * שמות קבצים מכילים לא פעם רווח קשיח (NBSP) וסימוני כיוון בלתי נראים. \\s ב-Java לא תופס NBSP,
      * ולכן מילים נדבקות זו לזו. כאן כל סוגי הרווח הופכים לרווח רגיל, ותווי עיצוב בלתי נראים נמחקים.
      */
+    /**
+     * צורות ברוחב מלא (｜ ＂ ： ？ מיוטיוב/yt-dlp) הופכות לרגילות (NFKC), וסמלים ואימוג'י (🎵 🎗 ♪) נמחקים.
+     * בלי זה "｜" לא מפריד ו"＂" לא נחשב מרכאות.
+     */
+    fun normalizeSymbols(s: String): String {
+        val n = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFKC)
+        val sb = StringBuilder(n.length)
+        var i = 0
+        while (i < n.length) {
+            val cp = n.codePointAt(i)
+            val t = Character.getType(cp)
+            val drop = t == Character.OTHER_SYMBOL.toInt() || t == Character.SURROGATE.toInt() || cp in 0xFE00..0xFE0F || cp == 0x200D || cp in 0x1F000..0x1FAFF
+            if (!drop) sb.appendCodePoint(cp)
+            i += Character.charCount(cp)
+        }
+        return sb.toString()
+    }
+
     fun normalizeSpaces(s: String): String {
         val sb = StringBuilder(s.length)
         for (c in s) {

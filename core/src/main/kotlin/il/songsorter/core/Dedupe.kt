@@ -25,6 +25,27 @@ object Deduper {
     private const val DURATION_TOLERANCE = 3.0
 
     fun find(parsed: List<ParsedTrack>): List<DupGroup> {
+        val out = ArrayList<DupGroup>()
+        val taken = HashSet<String>()
+        fun addGroup(members: List<ParsedTrack>, sure: Boolean) {
+            val ranked = members.sortedWith(compareByDescending<ParsedTrack> { quality(it) }.thenBy { it.track.path.length }.thenBy { it.track.path })
+            out.add(DupGroup(ranked.first(), ranked.drop(1), sure))
+            members.forEach { taken.add(it.track.path) }
+        }
+        // 1. אותו מזהה יוטיוב = אותה הקלטה, בלי קשר לשם ולשפה
+        parsed.filter { it.track.youtubeId != null }.groupBy { it.track.youtubeId }.values.filter { it.size > 1 }.forEach { addGroup(it, true) }
+        // 2. אותו גודל בבייטים ואותו משך (עד שנייה): עותק מדויק גם אם השם שונה לגמרי (עברית מול אנגלית)
+        parsed.filter { it.track.path !in taken && it.track.sizeBytes > 100_000 && it.track.durationSec != null }
+            .groupBy { it.track.sizeBytes }.values.filter { it.size > 1 }.forEach { same ->
+                val sorted = same.sortedBy { it.track.durationSec }
+                val cluster = sorted.filter { kotlin.math.abs(it.track.durationSec!! - sorted.first().track.durationSec!!) <= 1.0 }
+                // עותק מדויק נמצא בתיקיות שונות; קבצים באותה תיקייה עם אותו גודל הם נתוני בדיקה או הקלטות זהות בכוונה
+                if (cluster.size > 1 && cluster.map { it.track.folderPath }.distinct().size > 1) addGroup(cluster, true)
+            }
+        return out + findByTitle(parsed.filter { it.track.path !in taken })
+    }
+
+    private fun findByTitle(parsed: List<ParsedTrack>): List<DupGroup> {
         val groups = parsed
             .filter { it.kind != Kind.RINGTONE }
             .groupBy { p -> p.singers.map(Text::key).sorted().joinToString("&") + "#" + titleKey(p.title) }

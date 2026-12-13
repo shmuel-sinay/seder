@@ -1,6 +1,7 @@
 package il.songsorter.core
 
 enum class AlbumMode(val label: String) { NONE("בלי תיקיות אלבום"), TAGGED("לפי תגית אלבום"), KEEP_FOLDERS("לשמור אלבומים שלמים") }
+enum class AlphaMode(val label: String) { AUTO("אוטומטי"), ALWAYS("תמיד"), NEVER("אף פעם") }
 enum class Naming(val label: String) { KEEP("לשמור שם קובץ מקורי"), TITLE("שם השיר בלבד"), SINGER_TITLE("זמר - שיר") }
 enum class DuetPolicy(val label: String) {
     FOLDER("תיקיית דואטים"), PRIMARY_PLUS_PLAYLIST("זמר ראשון + רשימת השמעה לשני"), COPY_ALL("עותק לכל זמר")
@@ -10,7 +11,9 @@ enum class Bucket(val label: String) { READY("מוכן"), REVIEW("לבדיקה")
 
 data class PlanSettings(
     val destRoot: String,
-    val alphaFolders: Boolean = true,
+    /** תיקיות אות (א / זמר). אוטומטי: רק כשיש יותר מ-autoLetterThreshold זמרים, כדי לא ליצור תיקייה לכל זמר בספרייה קטנה. */
+    val alpha: AlphaMode = AlphaMode.ALWAYS,
+    val autoLetterThreshold: Int = 25,
     val albums: AlbumMode = AlbumMode.KEEP_FOLDERS,
     val naming: Naming = Naming.TITLE,
     val duets: DuetPolicy = DuetPolicy.PRIMARY_PLUS_PLAYLIST,
@@ -59,6 +62,11 @@ object Planner {
         for (g in Deduper.find(parsed)) for (d in g.dupes) dupInfo[d.track.path] = g
 
         val albumOf = albumGroups(parsed, s)
+        // תדירות כל זמר באצווה: בשיר עם כמה זמרים, התיקייה היא של מי שמופיע הכי הרבה (עקבי בין כל השירים של אותה שלישייה)
+        val freq = HashMap<String, Int>()
+        parsed.forEach { p -> p.singers.filterNot(SongParser::isEnsemble).forEach { freq.merge(it, 1, Int::plus) } }
+        val distinctSingers = parsed.filter { it.singers.isNotEmpty() && it.confidence >= s.reviewThreshold }.map { it.singers.first() }.toSet().size
+        val ctx = Ctx(s.alpha == AlphaMode.ALWAYS || (s.alpha == AlphaMode.AUTO && distinctSingers > s.autoLetterThreshold), freq)
         val used = HashSet<String>()
         val playlists = LinkedHashMap<String, MutableList<String>>()
         val items = ArrayList<PlanItem>()
@@ -105,7 +113,7 @@ object Planner {
                 bucket = if (p.confidence >= s.autoThreshold && !p.unrecognizedSinger && !p.conflict) Bucket.READY else Bucket.REVIEW
                 approved = bucket == Bucket.READY
                 val album = albumOf[t.path]
-                val built = buildTargets(p, album, s, root)
+                val built = buildTargets(p, album, s, root, ctx)
                 val finalTarget = unique(built.first, t.path)
                 target = finalTarget
                 extra = built.second.map { unique(it, "") }
@@ -129,9 +137,14 @@ object Planner {
         return "../".repeat(fromParts.size - i) + toParts.drop(i).joinToString("/")
     }
 
-    private fun singerDir(root: String, s: PlanSettings, singer: String): String {
-        val name = Text.sanitizeFileName(singer)
-        return if (s.alphaFolders) "$root/${Text.letterBucket(singer)}/$name" else "$root/$name"
+    private class Ctx(val letters: Boolean, val freq: Map<String, Int>)
+
+    /** שם בלי ניקוד: ניקוד בשמות קבצים ותיקיות מפריע לחיפוש ולמיון בנגנים (הניקוד נשאר בתגית). */
+    private fun clean(s: String) = Text.sanitizeFileName(Text.stripNiqqud(s))
+
+    private fun singerDir(root: String, c: Ctx, singer: String): String {
+        val name = clean(singer)
+        return if (c.letters) "$root/${Text.letterBucket(singer)}/$name" else "$root/$name"
     }
 
     private fun fileName(p: ParsedTrack, s: PlanSettings, inAlbum: Boolean): String {
@@ -139,36 +152,37 @@ object Planner {
         val ext = if (t.extension.isEmpty()) "" else "." + t.extension
         val stem = when (s.naming) {
             Naming.KEEP -> return Text.sanitizeFileName(t.stem, 150) + ext
-            Naming.TITLE -> Text.sanitizeFileName(p.title)
-            Naming.SINGER_TITLE -> Text.sanitizeFileName((p.singers.joinToString(" ו") + " - " + p.title))
+            Naming.TITLE -> clean(p.title)
+            Naming.SINGER_TITLE -> clean(p.singers.joinToString(" ו") + " - " + p.title)
         }
         val num = if (inAlbum && t.tagTrack != null && t.tagTrack > 0) "%02d ".format(t.tagTrack) else ""
         return num + stem + ext
     }
 
     /** מחזיר (נתיב ראשי, עותקים נוספים, רשימת השמעה לזמר שני). */
-    private fun buildTargets(p: ParsedTrack, album: String?, s: PlanSettings, root: String): Triple<String, List<String>, List<String>> {
+    private fun buildTargets(p: ParsedTrack, album: String?, s: PlanSettings, root: String, c: Ctx): Triple<String, List<String>, List<String>> {
         val inAlbum = album != null
         val name = fileName(p, s, inAlbum)
-        val albumDir = album?.let { "/" + Text.sanitizeFileName(it) } ?: ""
+        val albumDir = album?.let { "/" + clean(it) } ?: ""
         // מקהלות והרכבים הם קרדיט בלבד: הם לא קובעים תיקייה ולא הופכים שיר לדואט
-        val singers = p.singers.filterNot(SongParser::isEnsemble).ifEmpty { p.singers }
-        if (singers.size == 1) return Triple("${singerDir(root, s, singers[0])}$albumDir/$name", emptyList(), emptyList())
+        val solo = p.singers.filterNot(SongParser::isEnsemble).ifEmpty { p.singers }
+        val singers = solo.withIndex().sortedWith(compareByDescending<IndexedValue<String>> { c.freq[it.value] ?: 0 }.thenBy { it.index }).map { it.value }
+        if (singers.size == 1) return Triple("${singerDir(root, c, singers[0])}$albumDir/$name", emptyList(), emptyList())
 
         if (singers.size > 3) return Triple("$root/${s.groupFolder}/$name", emptyList(), emptyList())
         return when (s.duets) {
             DuetPolicy.FOLDER -> {
-                val pair = Text.sanitizeFileName(singers.joinToString(" ו"))
+                val pair = clean(singers.joinToString(" ו"))
                 Triple("$root/${s.duetsFolder}/$pair/$name", emptyList(), emptyList())
             }
             DuetPolicy.COPY_ALL -> {
-                val all = singers.map { "${singerDir(root, s, it)}$albumDir/$name" }
+                val all = singers.map { "${singerDir(root, c, it)}$albumDir/$name" }
                 Triple(all.first(), all.drop(1), emptyList())
             }
             DuetPolicy.PRIMARY_PLUS_PLAYLIST -> {
-                val primary = "${singerDir(root, s, singers[0])}$albumDir/$name"
+                val primary = "${singerDir(root, c, singers[0])}$albumDir/$name"
                 // רשימת השמעה אצל כל אחד מהזמרים האחרים; המסלול היחסי נחשב אחרי שהשם הסופי נקבע
-                Triple(primary, emptyList(), singers.drop(1).map { "${singerDir(root, s, it)}/${s.duetsFolder}.m3u8" })
+                Triple(primary, emptyList(), singers.drop(1).map { "${singerDir(root, c, it)}/${s.duetsFolder}.m3u8" })
             }
         }
     }

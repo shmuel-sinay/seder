@@ -504,6 +504,10 @@ private fun ResultScreen(vm: AppViewModel, r: ApplyResult) {
             if (r.journal.ops.any { it.type == OpType.TAG }) { Divider(); ListRow(Icons.Default.Sell, "${r.journal.ops.count { it.type == OpType.TAG }} קבצים עודכנו בתגיות") }
             if (r.failures.isNotEmpty()) { Divider(); ListRow(Icons.Default.Warning, "${r.failures.size} פעולות נכשלו", iso(r.failures.first())) }
         }
+        if (vm.leftBehind > 0) {
+            Spacer(Modifier.height(16.dp))
+            Panel { ListRow(Icons.Default.Search, "${vm.leftBehind} קבצים נשארו לבדיקה", "לא מזוהים או לא בטוחים. הקש להמשך עליהם.", onClick = { vm.dismissResult(); vm.scan() }) }
+        }
         Spacer(Modifier.height(16.dp))
         Panel {
             ListRow(Icons.AutoMirrored.Filled.Undo, "ביטול הסידור", "מחזיר כל קובץ למקום המקורי", onClick = { vm.history.firstOrNull { !it.rolledBack }?.let { vm.rollback(it) } })
@@ -585,14 +589,15 @@ private fun MoreScreen(vm: AppViewModel) {
 
         Label("איך לסדר")
         Panel {
-            SwitchRow("תיקיות לפי אות", "א / שם הזמר / שיר", s.alpha) { v -> vm.update { it.copy(alpha = v) } }
+            ChoiceRow("תיקיות אות (א / זמר / שיר)", AlphaMode.entries.map { it to it.label }, s.alpha) { v -> vm.update { it.copy(alpha = v) } }
+            Text("אוטומטי: תיקיות אות רק כשיש יותר מ-25 זמרים", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Divider()
             ChoiceRow("אלבומים", AlbumMode.entries.map { it to it.label }, s.albums) { v -> vm.update { it.copy(albums = v) } }
             ChoiceRow("שמות קבצים", Naming.entries.map { it to it.label }, s.naming) { v -> vm.update { it.copy(naming = v) } }
             ChoiceRow("דואטים", DuetPolicy.entries.map { it to it.label }, s.duets) { v -> vm.update { it.copy(duets = v) } }
             ChoiceRow("קבצים בלי זמר מזוהה", UnknownPolicy.entries.map { it to it.label }, s.unknown) { v -> vm.update { it.copy(unknown = v) } }
             Divider()
-            SwitchRow("הפרדה לפי אורך", "רינגטונים, קטעים קצרים, ומחרוזות ושיעורים בתיקיות נפרדות", s.separateByLength) { v -> vm.update { it.copy(separateByLength = v) } }
+            SwitchRow("הפרדה לפי אורך (ניסיוני)", "קטעים קצרים, רינגטונים ומחרוזות ארוכות בתיקיות נפרדות. כבוי כברירת מחדל", s.separateByLength) { v -> vm.update { it.copy(separateByLength = v) } }
             Divider()
             SwitchRow("כתיבת תגיות ל-MP3", "מוסיף שם זמר ושיר בתוך הקובץ. התגית הישנה נשמרת וחוזרת בביטול.", s.writeTags) { v -> vm.update { it.copy(writeTags = v) } }
         }

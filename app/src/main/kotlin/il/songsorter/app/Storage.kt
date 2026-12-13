@@ -99,7 +99,10 @@ object Roots {
 
 /** מאגר הזמרים: קובץ מצורף + מה שהמשתמש למד (נטען מחדש מ-learned.json בכל הפעלה). */
 class Library(private val ctx: Context) {
-    val db: SingerDb = SingerDb.fromCsv(ctx.assets.open("singers.csv").readBytes().toString(Charsets.UTF_8))
+    val db: SingerDb = SingerDb.fromCsv(ctx.assets.open("singers.csv").readBytes().toString(Charsets.UTF_8)).also {
+        // רשימה משלימה לא מאומתת: זמרים מזוהים אבל תמיד "לבדיקה" עד אישור
+        it.addReviewCsv(ctx.assets.open("singers_review.csv").readBytes().toString(Charsets.UTF_8))
+    }
     private val learnedFile = File(ctx.filesDir, "learned.json")
     var learned: LearnedStore = if (learnedFile.isFile) LearnedStore.fromJson(learnedFile.readText()) else LearnedStore()
         private set

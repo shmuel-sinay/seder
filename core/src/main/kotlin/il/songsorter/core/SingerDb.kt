@@ -13,6 +13,8 @@ data class Scan(val hits: List<SingerHit>, val tokenCount: Int, val coveredToken
 class SingerDb {
     private val aliasToCanon = HashMap<String, String>()
     private val canonicals = LinkedHashSet<String>()
+    /** זמרים ממאגר משלים לא מאומת: מזוהים, אבל תמיד מסומנים "לבדיקה" עד שהמשתמש מאשר אותם. */
+    private val reviewOnly = HashSet<String>()
     private var skeletonIndex: HashMap<String, MutableSet<String>>? = null
 
     val size: Int get() = canonicals.size
@@ -45,13 +47,30 @@ class SingerDb {
         name.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
             .joinToString(" ") { w -> if (Text.hebrewCount(w) > 0) heSkeleton(Text.key(w)) else laSkeleton(w) }
 
-    fun copy(): SingerDb = SingerDb().also { c -> c.aliasToCanon.putAll(aliasToCanon); c.canonicals.addAll(canonicals) }
+    fun copy(): SingerDb = SingerDb().also { c -> c.aliasToCanon.putAll(aliasToCanon); c.canonicals.addAll(canonicals); c.reviewOnly.addAll(reviewOnly) }
     val singers: Set<String> get() = canonicals
+
+    fun isReviewOnly(canonical: String): Boolean = canonical in reviewOnly
+
+    /** מוסיף זמרים מרשימה משלימה לא מאומתת. שם שכבר קיים במאגר הרגיל (בכל כתיב) לא משתנה. */
+    fun addReviewCsv(csv: String) {
+        csv.removePrefix("﻿").lineSequence().forEach { line ->
+            val l = line.trim()
+            if (l.isEmpty()) return@forEach
+            val idx = l.lastIndexOf(',')
+            val alias = if (idx < 0) l else l.substring(0, idx)
+            val canon = (if (idx < 0) l else l.substring(idx + 1)).trim()
+            if (lookup(alias) != null || lookup(canon) != null) return@forEach
+            addAlias(alias, canon)
+            reviewOnly.add(canon)
+        }
+    }
 
     fun addAlias(alias: String, canonical: String) {
         val a = Text.key(alias)
         val c = canonical.trim()
         if (a.isEmpty() || c.isEmpty()) return
+        reviewOnly.remove(c)
         canonicals.add(c)
         aliasToCanon.putIfAbsent(a, c)
         aliasToCanon.putIfAbsent(Text.key(c), c)

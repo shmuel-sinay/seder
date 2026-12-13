@@ -197,6 +197,11 @@ class SongParserTest {
         assertEquals("הלוואי", r.title)
     }
 
+    @Test fun frequentRealLibrarySingersAreKnown() {
+        for (n in listOf("יאיר בודנר", "אבי ריימי", "יצחק בן ארזה", "אלירן אלבז", "מאיר בנאי", "פנחס שדה", "אלי מגן", "יהודה פוליקר", "שלום חנוך"))
+            assertEquals(n, TestData.db.lookup(n), n)
+    }
+
     @Test fun durationKinds() {
         assertEquals(Kind.RINGTONE, AudioKinds.classify(20.0))
         assertEquals(Kind.SHORT, AudioKinds.classify(60.0))

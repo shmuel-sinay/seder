@@ -150,7 +150,7 @@ class SingerDb {
         return best?.let { it to false }
     }
 
-    private val CONNECTORS = setOf("ו", "&", "+", "ft", "feat", "featuring", "עם", "with", "and", "x", "vs", "מארח", "בשיתוף", "בביצוע", "הזמר", "זמר", "הזמרים")
+    private val CONNECTORS = setOf("ו", "&", "+", "ft", "feat", "featuring", "עם", "with", "and", "x", "vs", "מארח", "בשיתוף", "בהשתתפות", "בליווי", "בביצוע", "הזמר", "זמר", "הזמרים")
 
     /** סריקת טקסט עברי: מחפש רצפי מילים (עד 5) שהם שם זמר, כולל "ו" צמודה בתחילת מילה. */
     fun scan(text: String, fuzzy: Boolean = true): Scan {

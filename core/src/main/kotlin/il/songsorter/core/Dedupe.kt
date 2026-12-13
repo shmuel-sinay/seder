@@ -2,6 +2,21 @@ package il.songsorter.core
 
 data class DupGroup(val keeper: ParsedTrack, val dupes: List<ParsedTrack>, val sure: Boolean)
 
+/**
+ * זוגות שהמשתמש סימן "אינם כפולים", כדי שלא יחזרו בסריקות הבאות.
+ * הזיהוי לפי גודל ומשך ולא לפי נתיב, כי אחרי הסידור הקובץ עובר ומשנה שם.
+ */
+object NotDuplicates {
+    fun identity(t: TrackInfo): String = t.sizeBytes.toString() + ":" + (t.durationSec?.let { Math.round(it) }?.toString() ?: "")
+
+    fun pairKey(a: TrackInfo, b: TrackInfo): String = listOf(identity(a), identity(b)).sorted().joinToString("|")
+
+    fun toJson(keys: Set<String>): String = kotlinx.serialization.json.Json.encodeToString(keys.sorted())
+
+    fun fromJson(s: String): Set<String> =
+        runCatching { kotlinx.serialization.json.Json.decodeFromString<List<String>>(s).toSet() }.getOrDefault(emptySet())
+}
+
 /** זיהוי כפילויות לפי זמר + כותרת מנורמלת + משך דומה, ובחירת העותק האיכותי לשמירה. */
 object Deduper {
     private val parens = Regex("""[(\[][^)\]]*[)\]]""")
@@ -24,7 +39,16 @@ object Deduper {
 
     private const val DURATION_TOLERANCE = 3.0
 
-    fun find(parsed: List<ParsedTrack>): List<DupGroup> {
+    fun find(parsed: List<ParsedTrack>, notDuplicates: Set<String> = emptySet()): List<DupGroup> {
+        val all = findAll(parsed)
+        if (notDuplicates.isEmpty()) return all
+        return all.mapNotNull { g ->
+            val left = g.dupes.filter { NotDuplicates.pairKey(g.keeper.track, it.track) !in notDuplicates }
+            if (left.isEmpty()) null else g.copy(dupes = left)
+        }
+    }
+
+    private fun findAll(parsed: List<ParsedTrack>): List<DupGroup> {
         val out = ArrayList<DupGroup>()
         val taken = HashSet<String>()
         fun addGroup(members: List<ParsedTrack>, sure: Boolean) {

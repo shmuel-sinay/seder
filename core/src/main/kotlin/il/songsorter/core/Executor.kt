@@ -95,7 +95,11 @@ data class Journal(val id: String, val createdAt: Long, val ops: List<JournalOp>
     }
 }
 
-data class ApplyResult(val journal: Journal, val moved: Int, val copied: Int, val failures: List<String>)
+/** stopped: המשתמש עצר באמצע. מה שכבר בוצע רשום ביומן וניתן לביטול; רשימות השמעה לא נכתבות. */
+data class ApplyResult(val journal: Journal, val moved: Int, val copied: Int, val failures: List<String>, val stopped: Boolean = false)
+
+/** העברת קובץ בודדת (למשל באיחוד תיקיות זמר). */
+data class FileMove(val from: String, val to: String)
 data class RollbackResult(val restored: Int, val skipped: List<String>)
 
 class Executor(private val fs: FileOps, private val clock: () -> Long = { System.currentTimeMillis() }) {
@@ -136,12 +140,15 @@ class Executor(private val fs: FileOps, private val clock: () -> Long = { System
         onProgress: (Int, Int) -> Unit = { _, _ -> },
         tagger: ((PlanItem) -> TagEdit?)? = null,
         tagBackupDir: String? = null,
+        shouldStop: () -> Boolean = { false },
     ): ApplyResult {
         val ops = ArrayList<JournalOp>()
         val failures = ArrayList<String>()
         var moved = 0; var copied = 0; var tagSeq = 0
         val work = plan.toMove
+        var stopped = false
         for ((i, item) in work.withIndex()) {
+            if (shouldStop()) { stopped = true; break }
             onProgress(i, work.size)
             val target = item.targetPath ?: continue
             if (!fs.exists(item.source)) { failures.add("המקור לא נמצא: ${item.source}"); continue }
@@ -165,7 +172,8 @@ class Executor(private val fs: FileOps, private val clock: () -> Long = { System
                 } else failures.add("ההעתקה נכשלה: $dst")
             }
         }
-        for (pl in plan.playlists) {
+        // אחרי עצירה רשימות השמעה היו מפנות לקבצים שלא הועברו
+        if (!stopped) for (pl in plan.playlists) {
             if (!ensureDir(parent(pl.path), ops, onOp)) continue
             val prev = fs.readText(pl.path)
             val existing = prev?.lines()?.filter { it.isNotBlank() && !it.startsWith("#") }?.toSet() ?: emptySet()
@@ -177,7 +185,31 @@ class Executor(private val fs: FileOps, private val clock: () -> Long = { System
             }
         }
         onProgress(work.size, work.size)
-        return ApplyResult(Journal(journalId, clock(), ops), moved, copied, failures)
+        return ApplyResult(Journal(journalId, clock(), ops), moved, copied, failures, stopped)
+    }
+
+    /**
+     * מעביר קבצים בודדים (בלי לדרוס: שם תפוס מקבל סיומת (2)), ואז מוחק תיקיות מקור שהתרוקנו.
+     * הכל נרשם ביומן וניתן לביטול.
+     */
+    fun moveAll(moves: List<FileMove>, journalId: String = "merge-" + clock(), onOp: (JournalOp) -> Unit = {}, shouldStop: () -> Boolean = { false }): Journal {
+        val ops = ArrayList<JournalOp>()
+        val emptied = LinkedHashSet<String>()
+        for (m in moves) {
+            if (shouldStop()) break
+            if (!fs.exists(m.from) || !ensureDir(parent(m.to), ops, onOp)) continue
+            val dst = uniqueOnDisk(m.to)
+            if (!fs.move(m.from, dst)) continue
+            val op = JournalOp(OpType.MOVE, m.from, dst); ops.add(op); onOp(op)
+            var d = parent(m.from)
+            // רק תיקיות שאינן אב משותף של המקור והיעד (לא עולים עד שורש הספרייה)
+            while (d.isNotEmpty() && !m.to.startsWith("$d/") && emptied.add(d)) d = parent(d)
+        }
+        // מהעמוקה לרדודה, כדי שתיקיית אב תימחק אחרי שתיקיות המשנה שלה נמחקו
+        for (d in emptied.sortedByDescending { it.count { c -> c == '/' } }) {
+            if (fs.isDir(d) && fs.listChildren(d).isEmpty() && fs.rmdirIfEmpty(d)) { val op = JournalOp(OpType.RMDIR, d); ops.add(op); onOp(op) }
+        }
+        return Journal(journalId, clock(), ops)
     }
 
     /**

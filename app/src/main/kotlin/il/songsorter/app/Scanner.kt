@@ -160,4 +160,12 @@ object MoodAnalyzer {
     fun analyze(path: String): AudioFeatures? = decode(path)?.let { Bpm.analyze(it.samples, it.rate) }
 
     fun signature(path: String): FloatArray? = decode(path)?.let { Acoustic.signature(it.samples) }?.takeIf { it.isNotEmpty() }
+
+    /** פענוח אחד לשני הניתוחים (חתימה + קצב), לשמירה במטמון. */
+    fun analyzeAll(path: String): il.songsorter.core.AcousticEntry {
+        val d = decode(path) ?: return il.songsorter.core.AcousticEntry(failed = true)
+        val f = Bpm.analyze(d.samples, d.rate)
+        val sig = Acoustic.signature(d.samples).takeIf { it.isNotEmpty() }?.toList()
+        return il.songsorter.core.AcousticEntry(signature = sig, bpm = f.bpm, energy = f.energy)
+    }
 }

@@ -101,27 +101,31 @@ fun App(vm: AppViewModel) {
                 Tab.UNDO -> HistoryScreen(vm)
                 Tab.MORE -> MoreScreen(vm)
             }
-            BusyOverlay(vm.busy)
+            BusyOverlay(vm)
         }
     }
 }
 
 @Composable
-private fun BusyOverlay(b: Busy) {
+private fun BusyOverlay(vm: AppViewModel) {
+    val b = vm.busy
     if (b == Busy.None) return
     val (title, done, total) = when (b) {
         is Busy.Scanning -> Triple("סורק קבצים", b.done, b.total)
-        is Busy.Applying -> Triple("מבצע", b.done, b.total)
+        is Busy.Applying -> Triple(if (vm.stopping) "עוצר אחרי הקובץ הנוכחי..." else "מבצע", b.done, b.total)
         is Busy.Analyzing -> Triple(b.label, b.done, b.total)
         else -> Triple("בונה תכנית", 0, 0)
     }
-    Dialog(title, done, total)
+    val canStop = vm.stoppable && b !is Busy.Planning && !vm.stopping
+    Dialog(title, done, total, onStop = if (canStop) ({ vm.requestStop() }) else null)
 }
 
 @Composable
-private fun Dialog(title: String, done: Int, total: Int) {
+private fun Dialog(title: String, done: Int, total: Int, onStop: (() -> Unit)? = null) {
+    var confirmStop by remember { mutableStateOf(false) }
     AlertDialog(
-        onDismissRequest = {}, confirmButton = {}, shape = MaterialTheme.shapes.large,
+        onDismissRequest = {}, shape = MaterialTheme.shapes.large,
+        confirmButton = { if (onStop != null) TextButton(onClick = { confirmStop = true }) { Text("עצור") } },
         title = { Text(title, style = MaterialTheme.typography.titleLarge) },
         text = {
             Column {
@@ -129,10 +133,19 @@ private fun Dialog(title: String, done: Int, total: Int) {
                 else LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape))
                 Spacer(Modifier.height(12.dp))
                 Text(if (total > 0) "$done מתוך $total" else "רגע...", style = MaterialTheme.typography.bodyMedium)
-                Text("אפשר להשאיר את המסך דלוק עד הסיום", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("אפשר לכבות את המסך: העבודה ממשיכה ברקע", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
     )
+    if (confirmStop && onStop != null) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false }, shape = MaterialTheme.shapes.large,
+            title = { Text("לעצור באמצע?") },
+            text = { Text("הקובץ הנוכחי יסתיים, והשאר לא יתחילו. מה שכבר הועבר נשמר ביומן, ואפשר לבטל אותו בלשונית שחזור.") },
+            confirmButton = { Button(onClick = { confirmStop = false; onStop() }) { Text("עצור") } },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("להמשיך") } },
+        )
+    }
 }
 
 // ------------------------------------------------------------------ אבני בניין
@@ -295,7 +308,8 @@ private fun matches(item: PlanItem, q: String): Boolean {
     if (q.isBlank()) return true
     val k = Text.key(q)
     return Text.key(item.parsed.track.fileName).contains(k) || item.parsed.singers.any { Text.key(it).contains(k) } ||
-        Text.key(item.parsed.title).contains(k) || (item.targetPath?.let { Text.key(it).contains(k) } ?: false)
+        Text.key(item.parsed.title).contains(k) || (item.targetPath?.let { Text.key(it).contains(k) } ?: false) ||
+        Text.key(item.parsed.track.folderName).contains(k)
 }
 
 @Composable
@@ -309,6 +323,7 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
     var menu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var pickOut by remember { mutableStateOf(false) }
+    var sampling by remember { mutableStateOf<ReviewGroup?>(null) }
     val attention = { b: Bucket -> when (b) { Bucket.UNKNOWN -> 0; Bucket.REVIEW -> 1; Bucket.DUPLICATE -> 2; Bucket.READY -> 3; Bucket.SKIPPED -> 4 } }
     val shown = remember(plan, filter, query) { plan.items.filter { (filter == null || it.bucket == filter) && matches(it, query) }.sortedBy { attention(it.bucket) } }
     val listState = rememberLazyListState()
@@ -381,7 +396,8 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
                     groups.forEach { g ->
                         val done = g.sources.all { s -> plan.items.firstOrNull { it.source == s }?.approved == true }
                         AssistChip(
-                            onClick = { vm.setApprovedBulk(g.sources, !done) },
+                            // קבוצה שעוד לא אושרה: בדיקת מדגם של 3 קבצים במקום לאשר בעיוורון
+                            onClick = { if (done) vm.setApprovedBulk(g.sources, false) else sampling = g },
                             label = { Text("${g.singer} · ${g.folder} (${g.sources.size})", maxLines = 1, softWrap = false) },
                             leadingIcon = { Icon(if (done) Icons.Default.CheckCircle else Icons.Default.DoneAll, null, Modifier.size(16.dp)) },
                         )
@@ -433,6 +449,9 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
             vm, live, plan.settings.destRoot, onClose = { detailPath = null },
             onEditSinger = { editing = listOf(live) },
         )
+    }
+    sampling?.let { g ->
+        SampleDialog(vm, g, plan, onDismiss = { sampling = null }, onFullReview = { sampling = null; filter = Bucket.REVIEW; query = g.folder; searching = true })
     }
     if (pickOut) FolderPicker(start = vm.settings.destRoot.ifEmpty { vm.roots.first() }, roots = vm.roots, onDismiss = { pickOut = false }, onPick = { d -> vm.update { it.copy(destRoot = d) }; pickOut = false })
     editing?.let { items ->
@@ -715,6 +734,8 @@ private fun MoreScreen(vm: AppViewModel) {
             ListRow(Icons.Default.GraphicEq, "רשימות לפי קצב השיר", "שקט, בינוני וקצבי. צריך לסרוק קודם.", onClick = { vm.analyzeMoods() })
             Divider()
             ListRow(Icons.Default.CleaningServices, "ניקוי תיקיות ריקות", "בתיקיית המקור ובתיקיית היעד. אפשר לבטל.", onClick = { vm.cleanEmptyFolders() })
+            Divider()
+            ListRow(Icons.Default.MergeType, "איחוד תיקיות זמר כפולות", "אותו זמר בכמה כתיבים בתיקיית היעד. אפשר לבטל.", onClick = { vm.consolidateSingerFolders() })
         }
 
         Label("מראה")
@@ -872,6 +893,10 @@ private fun TrackDetail(vm: AppViewModel, item: PlanItem, destRoot: String, onCl
                         item.extraCopies.forEach { Divider(); DetailRow("עותק נוסף", iso(it.removePrefix(destRoot.trimEnd('/') + "/"))) }
                         val itemNote = item.note
                         if (itemNote != null) { Divider(); DetailRow("הערה", itemNote) }
+                        if (item.bucket == Bucket.DUPLICATE) {
+                            Divider()
+                            ListRow(Icons.Default.CallSplit, "אינם כפולים", "הקובץ יסודר כרגיל, והזוג לא יסומן שוב בסריקות הבאות", onClick = { vm.markNotDuplicate(item.source) })
+                        }
                     }
                 }
             }
@@ -886,6 +911,43 @@ private fun TrackDetail(vm: AppViewModel, item: PlanItem, destRoot: String, onCl
             dismissButton = { TextButton(onClick = { vm.setTitle(t.path, ""); editTitle = false }) { Text("חזרה לשם המקורי") } },
         )
     }
+}
+
+/** בדיקת מדגם לקבוצה: 3 קבצים (תמיד כולל הכי פחות ודאי). הכל נכון = כל הקבוצה מאושרת. טעות אחת = בדיקה אחד אחד. */
+@Composable
+private fun SampleDialog(vm: AppViewModel, g: ReviewGroup, plan: Plan, onDismiss: () -> Unit, onFullReview: () -> Unit) {
+    val samples = remember(g) { ReviewSamples.pick(g, plan.items) }
+    val ok = remember(g) { mutableStateListOf<Boolean>().apply { repeat(samples.size) { add(false) } } }
+    AlertDialog(
+        onDismissRequest = { vm.stopPlayback(); onDismiss() }, shape = MaterialTheme.shapes.large,
+        title = { Text("בדיקת מדגם: ${g.singer}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("${g.sources.size} קבצים מהתיקייה ${iso(g.folder)}. סמן כל קובץ שהזמר שלו נכון.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(8.dp))
+                samples.forEachIndexed { i, smp ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = ok[i], onCheckedChange = { v -> ok[i] = v })
+                        Column(Modifier.weight(1f)) {
+                            Text(iso(smp.parsed.title), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(iso(smp.parsed.track.fileName), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = { vm.togglePlay(smp.source) }) { Icon(if (vm.playing == smp.source) Icons.Default.Pause else Icons.Default.PlayArrow, "נגן") }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                vm.stopPlayback()
+                when (ReviewSamples.verdict(ok.toList())) {
+                    ReviewSamples.Verdict.APPROVE_ALL -> { vm.setApprovedBulk(g.sources, true); onDismiss() }
+                    ReviewSamples.Verdict.FULL_REVIEW -> onFullReview()
+                }
+            }) { Text(if (ok.all { it }) "לאשר את כל ה-${g.sources.size}" else "לבדוק אחד אחד") }
+        },
+        dismissButton = { TextButton(onClick = { vm.stopPlayback(); onDismiss() }) { Text("סגור") } },
+    )
 }
 
 @Composable

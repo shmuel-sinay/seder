@@ -47,7 +47,7 @@ class SingerDb {
         name.trim().split(Regex("""\s+""")).filter { it.isNotEmpty() }
             .joinToString(" ") { w -> if (Text.hebrewCount(w) > 0) heSkeleton(Text.key(w)) else laSkeleton(w) }
 
-    fun copy(): SingerDb = SingerDb().also { c -> c.aliasToCanon.putAll(aliasToCanon); c.canonicals.addAll(canonicals); c.reviewOnly.addAll(reviewOnly) }
+    fun copy(): SingerDb = SingerDb().also { c -> c.aliasToCanon.putAll(aliasToCanon); c.canonicals.addAll(canonicals); c.reviewOnly.addAll(reviewOnly); c.knownSongs.putAll(knownSongs) }
     val singers: Set<String> get() = canonicals
 
     fun isReviewOnly(canonical: String): Boolean = canonical in reviewOnly
@@ -84,6 +84,22 @@ class SingerDb {
         reviewOnly.add(target)
         return true
     }
+
+    private val knownSongs = HashMap<String, String>()
+
+    /** מפת "כותרת שיר מוכרת,זמר" לקבצים בערוצים כלליים. כל התאמה ממנה היא תמיד "לבדיקה". */
+    fun addKnownSongsCsv(csv: String) {
+        csv.removePrefix("﻿").lineSequence().forEach { line ->
+            val l = line.trim()
+            val idx = l.lastIndexOf(',')
+            if (l.isEmpty() || l.startsWith("#") || idx <= 0) return@forEach
+            val key = Text.key(l.substring(0, idx))
+            val singer = l.substring(idx + 1).trim()
+            if (key.isNotEmpty() && singer.isNotEmpty()) knownSongs.putIfAbsent(key, singer)
+        }
+    }
+
+    fun knownSongSinger(title: String): String? = knownSongs[Text.key(title)]
 
     fun addAlias(alias: String, canonical: String) {
         val a = Text.key(alias)

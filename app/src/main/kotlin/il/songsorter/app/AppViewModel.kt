@@ -25,6 +25,7 @@ import il.songsorter.core.ParsedTrack
 import il.songsorter.core.Plan
 import il.songsorter.core.Planner
 import il.songsorter.core.Report
+import il.songsorter.core.ScanSnapshot
 import il.songsorter.core.SongParser
 import il.songsorter.core.Tagging
 import il.songsorter.core.TrackInfo
@@ -48,6 +49,7 @@ sealed interface Busy {
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val journals = JournalStore(app)
+    private val snapshots = SnapshotStore(app)
     val library = Library(app, prefs.load().useCommunity)
 
     var settings by mutableStateOf(prefs.load())
@@ -87,6 +89,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         if (settings.sources.isEmpty() && roots.isNotEmpty()) update { it.copy(sources = listOf(roots.first() + "/Music"), destRoot = roots.first() + "/Music") }
+        restoreLastScan()
+    }
+
+    /** חזרה לתוצאות הסריקה האחרונה (עד שעה, ורק לאותן תיקיות קלט), עם האישורים והתיקונים שנעשו. */
+    private fun restoreLastScan() {
+        val snap = snapshots.load() ?: return
+        if (!snap.isFresh(System.currentTimeMillis()) || !snap.matches(settings.sources)) { snapshots.clear(); return }
+        job = viewModelScope.launch {
+            busy = Busy.Planning
+            val alive = withContext(Dispatchers.IO) { snap.tracks.filter { File(it.path).exists() } }
+            if (alive.isEmpty()) { snapshots.clear(); busy = Busy.None; return@launch }
+            tracks = alive
+            overrides.putAll(snap.overrides); approvals.addAll(snap.approvals); rejections.addAll(snap.rejections); titleOverrides.putAll(snap.titles)
+            parsed = withContext(Dispatchers.Default) { SongParser(library.db).parseAll(alive, overrides).map(::withTitle) }
+            buildPlan()
+            busy = Busy.None
+            message = "חזרת לתוצאות הסריקה האחרונה"
+        }
     }
 
     fun refreshAccess() { hasAccess = Roots.hasAllFilesAccess() }
@@ -133,6 +153,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun buildPlan() {
         plan = withContext(Dispatchers.Default) { Planner.plan(parsed, settings.toPlanSettings(), approvals, rejections) }
+        if (parsed.isNotEmpty()) {
+            val snap = ScanSnapshot(System.currentTimeMillis(), settings.sources, tracks, HashMap(overrides), approvals.toSet(), rejections.toSet(), HashMap(titleOverrides))
+            withContext(Dispatchers.IO) { runCatching { snapshots.save(snap) } }
+        }
     }
 
     // ---------- תיקונים ידניים ----------
@@ -220,6 +244,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             leftBehind = p.items.count { !(it.approved && !it.inPlace) }
             lastResult = result
             plan = null; parsed = emptyList(); tracks = emptyList()
+            snapshots.clear()
             busy = Busy.None
         }
     }
@@ -229,7 +254,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissResult() { lastResult = null }
 
     /** חזרה להגדרה בלי לבצע כלום. */
-    fun discardPlan() { stopPlayback(); plan = null; parsed = emptyList(); tracks = emptyList(); overrides.clear(); approvals.clear(); rejections.clear() }
+    fun discardPlan() { stopPlayback(); plan = null; parsed = emptyList(); tracks = emptyList(); overrides.clear(); approvals.clear(); rejections.clear(); titleOverrides.clear(); snapshots.clear() }
 
     fun rollback(info: JournalInfo) {
         if (busy != Busy.None) return
@@ -269,14 +294,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             busy = Busy.None
         }
     }
-
-    fun exportReport(): String? = runCatching {
-        val p = lastReportPlan ?: plan ?: return null
-        val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).path).apply { mkdirs() }
-        val f = File(dir, "songsorter-report-${System.currentTimeMillis()}.txt")
-        f.writeText(Report.build(p, lastResult, DateFormat.getDateTimeInstance().format(Date())))
-        f.path
-    }.getOrNull()
 
     /** מרענן את מאגר המדיה של אנדרואיד כדי שנגנים יראו מיד את המיקומים החדשים ולא יחזיקו קבצים ישנים. */
     private fun rescan(paths: List<String>) {

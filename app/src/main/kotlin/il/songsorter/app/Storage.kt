@@ -118,6 +118,7 @@ class Library(private val ctx: Context, useCommunity: Boolean) {
         val d = SingerDb.fromCsv(ctx.assets.open("singers.csv").readBytes().toString(Charsets.UTF_8))
         // רשימה משלימה לא מאומתת: זמרים מזוהים אבל תמיד "לבדיקה" עד אישור
         d.addReviewCsv(ctx.assets.open("singers_review.csv").readBytes().toString(Charsets.UTF_8))
+        d.addKnownSongsCsv(ctx.assets.open("known_songs.csv").readBytes().toString(Charsets.UTF_8))
         learned.entries.forEach { e ->
             when (e.kind) {
                 LearnedEntry.Kind.NEW_SINGER -> d.addSinger(e.singer)
@@ -195,4 +196,20 @@ class JournalStore(ctx: Context) {
         .sortedByDescending { it.createdAt }
 
     fun markRolledBack(info: JournalInfo) { info.file.renameTo(File(dir, info.id + ".rolledback")) }
+}
+
+/** שמירת הסריקה האחרונה בקובץ אחד בתיקייה הפרטית של האפליקציה. כתיבה אטומית (קובץ זמני ושינוי שם). */
+class SnapshotStore(ctx: Context) {
+    private val file = File(ctx.filesDir, "last_scan.json")
+
+    @Synchronized fun save(s: il.songsorter.core.ScanSnapshot) {
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(s.toJson())
+        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+    }
+
+    @Synchronized fun load(): il.songsorter.core.ScanSnapshot? =
+        if (file.isFile) il.songsorter.core.ScanSnapshot.fromJson(file.readText()) else null
+
+    @Synchronized fun clear() { file.delete() }
 }

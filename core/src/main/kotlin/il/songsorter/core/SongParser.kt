@@ -34,7 +34,7 @@ enum class Kind(val label: String) {
 enum class Signal(val label: String) {
     TAG_ARTIST("תגית זמר"), TAG_ALBUM_ARTIST("תגית זמר אלבום"), FILENAME("שם הקובץ"),
     FILENAME_FUZZY("שם הקובץ (כתיב דומה)"), FILENAME_LOOSE("שם הקובץ (בתוך טקסט)"), FILENAME_NEW("שם הקובץ (חלק בשמות שאינם במאגר)"), LATIN("שם לועזי"),
-    FOLDER("שם התיקייה"), ACOUSTIC("התאמה אקוסטית לשיר מזוהה"), CONTEXT("שאר הקבצים בתיקייה"), USER("בחירה שלך"), TAG_UNKNOWN("תגית זמר לא מוכר"), CHANNEL("שם הערוץ (התיקייה)"),
+    FOLDER("שם התיקייה"), ACOUSTIC("התאמה אקוסטית לשיר מזוהה"), CONTEXT("שאר הקבצים בתיקייה"), USER("בחירה שלך"), TAG_UNKNOWN("תגית זמר לא מוכר"), CHANNEL("שם הערוץ (התיקייה)"), KNOWN_SONG("כותרת שיר מוכרת"),
 }
 
 data class ParsedTrack(
@@ -278,6 +278,11 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
                 val up2 = db.scan(Text.fixMojibake(t.ancestorFolderName))
                 if (up2.hits.isNotEmpty() && up2.coverage >= 0.7) evidence += Evidence(up2.hits.map { it.singer }.distinct(), Signal.FOLDER, 0.35)
             }
+        }
+        // כותרת שיר מוכרת: רק כשאין שום ראיה אחרת, ותמיד ודאות נמוכה ("לבדיקה")
+        if (evidence.isEmpty()) {
+            val known = db.knownSongSinger(channelTitle ?: fn.title.ifBlank { base })
+            if (known != null) evidence += Evidence(listOf(known), Signal.KNOWN_SONG, 0.6)
         }
         if (contextSingers != null && contextSingers.isNotEmpty()) evidence += Evidence(contextSingers, Signal.CONTEXT, 0.65)
         if (acousticSingers != null && acousticSingers.isNotEmpty()) evidence += Evidence(acousticSingers, Signal.ACOUSTIC, 0.6)

@@ -312,6 +312,7 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         var title = titleFromTag ?: channelTitle ?: fn.title
         title = title.ifBlank { fn.title }.ifBlank { base }.ifBlank { t.stem }
         if (title.isBlank()) title = t.stem
+        title = stripSingerFromTitle(title, singers)
 
         val latinNames = if (singers.isEmpty()) Regex("""[A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*)+""").findAll(fn.aux.ifBlank { base0 } + " " + (ch?.latin ?: "")).map { it.value.trim() }.distinct().toList() else emptyList()
         val album = t.tagAlbum?.let { Text.fixMojibake(it).trim() }?.takeUnless { isJunk(it) } ?: folderAlbum
@@ -375,6 +376,28 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
     }
 
     companion object {
+        /**
+         * שם הזמר שנשאר בתוך הכותרת ("נס דוד בן ארזה", "אדיר במלוכה - יוסף קרדונר (בבית...)") מוסר מהקצה
+         * או כהערת ערוץ, רק כשנשארת כותרת אחרת, ורק לשמות של שתי מילים לפחות.
+         */
+        internal fun stripSingerFromTitle(title: String, singers: List<String>): String {
+            var t = title
+            for (s in singers) {
+                if (s.trim().split(' ').size < 2 || isEnsemble(s)) continue
+                val q = Regex.escape(s.trim())
+                for (re in listOf(
+                    Regex("""^\s*$q\s*[-–—:]\s*"""),
+                    Regex("""\s*[-–—]\s*$q\s*$"""),
+                    Regex("""\s+$q\s*$"""),
+                    Regex("""\s*[-–—]\s*$q(?=\s*[(\[])"""),
+                )) {
+                    val r = re.replaceFirst(t, "").trim()
+                    if (r.length >= 2 && r != t) { t = r; break }
+                }
+            }
+            return t
+        }
+
         private val ensembleWords = setOf("מקהלת", "מקהלה", "להקת", "תזמורת", "ישיבת", "חבורת", "ילדי", "אנסמבל", "תזמורת")
 
         fun isEnsembleWord(w: String) = w.trim() in ensembleWords

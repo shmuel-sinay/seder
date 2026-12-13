@@ -166,6 +166,16 @@ class SongParserTest {
         assertEquals(listOf("מרדכי בן דוד"), p.singers)
     }
 
+    @Test fun singerNameLeftInTitleIsStripped() {
+        val d = listOf("דוד בן ארזה", "יוסף קרדונר", "ביני לנדאו")
+        assertEquals("נס", SongParser.stripSingerFromTitle("נס דוד בן ארזה", d))
+        assertEquals("פתחו לי", SongParser.stripSingerFromTitle("פתחו לי-סיני תור".replace("סיני תור", "ביני לנדאו"), d))
+        assertEquals("אדיר במלוכה (בבית ברסלב תקוע)", SongParser.stripSingerFromTitle("אדיר במלוכה - יוסף קרדונר (בבית ברסלב תקוע)", d))
+        // כותרת ששווה לשם הזמר נשארת, וכך גם שם זמר באמצע כותרת
+        assertEquals("ביני לנדאו", SongParser.stripSingerFromTitle("ביני לנדאו", d))
+        assertEquals("שיר של דוד בן ארזה ועוד", SongParser.stripSingerFromTitle("שיר של דוד בן ארזה ועוד", d))
+    }
+
     @Test fun durationKinds() {
         assertEquals(Kind.RINGTONE, AudioKinds.classify(20.0))
         assertEquals(Kind.SHORT, AudioKinds.classify(60.0))

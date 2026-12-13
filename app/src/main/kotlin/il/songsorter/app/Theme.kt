@@ -51,6 +51,7 @@ object StatusColors {
     val review = Color(0xFFD99A1E)
     val unknown = Color(0xFFC2412F)
     val duplicate = Color(0xFF3F73B5)
+    val skipped = Color(0xFF8A949A)
 }
 
 private val AppTypography = Typography(

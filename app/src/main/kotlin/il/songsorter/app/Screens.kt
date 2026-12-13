@@ -55,7 +55,7 @@ private fun iso(t: String) = "⁨$t⁩"
 
 private fun bucketColor(b: Bucket) = when (b) {
     Bucket.READY -> StatusColors.ready; Bucket.REVIEW -> StatusColors.review
-    Bucket.UNKNOWN -> StatusColors.unknown; Bucket.DUPLICATE -> StatusColors.duplicate
+    Bucket.UNKNOWN -> StatusColors.unknown; Bucket.DUPLICATE -> StatusColors.duplicate; Bucket.SKIPPED -> StatusColors.skipped
 }
 
 private fun gb(bytes: Long) = if (bytes < 0) "" else "פנוי: ⁦%.1f GB⁩".format(bytes / 1_073_741_824.0)
@@ -305,7 +305,7 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
     var menu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var pickOut by remember { mutableStateOf(false) }
-    val attention = { b: Bucket -> when (b) { Bucket.UNKNOWN -> 0; Bucket.REVIEW -> 1; Bucket.DUPLICATE -> 2; Bucket.READY -> 3 } }
+    val attention = { b: Bucket -> when (b) { Bucket.UNKNOWN -> 0; Bucket.REVIEW -> 1; Bucket.DUPLICATE -> 2; Bucket.READY -> 3; Bucket.SKIPPED -> 4 } }
     val shown = remember(plan, filter, query) { plan.items.filter { (filter == null || it.bucket == filter) && matches(it, query) }.sortedBy { attention(it.bucket) } }
     val listState = rememberLazyListState()
     val toMove = plan.toMove.size
@@ -457,6 +457,7 @@ private fun PlanRow(item: PlanItem, destRoot: String, selecting: Boolean, select
                 Bucket.REVIEW -> "ודאות ${(item.parsed.confidence * 100).toInt()}%" + (item.parsed.reasons.firstOrNull { it.startsWith("סתירה") }?.let { " · $it" } ?: "") + (rel?.let { " · יעד: $it" } ?: "")
                 Bucket.UNKNOWN -> "הקש כדי להגדיר זמר"
                 Bucket.DUPLICATE -> item.note
+                Bucket.SKIPPED -> item.note
             }
             if (extra != null) Text(iso(extra), style = MaterialTheme.typography.labelSmall, color = if (item.bucket == Bucket.READY) c.onSurfaceVariant else color, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }

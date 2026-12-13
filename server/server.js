@@ -7,7 +7,7 @@ const MAX_BODY = 64 * 1024;
 const RATE_LIMIT = 10;           // בקשות לשעה לכתובת
 const RATE_WINDOW_MS = 3600_000;
 
-function createServer(db, { now = () => Date.now() } = {}) {
+function createServer(db, { now = () => Date.now(), log = console.log } = {}) {
   const hits = new Map();        // רק בזיכרון, נמחק באיתחול. לא נכתב לשום מקום.
   const limited = (ip) => {
     const t = now(); const arr = (hits.get(ip) || []).filter(x => t - x < RATE_WINDOW_MS);
@@ -42,6 +42,7 @@ function createServer(db, { now = () => Date.now() } = {}) {
         const v = store.validate(pack);
         if (v.error) return send(res, 400, { error: v.error });
         const n = store.add(db, v.items, v.source, new Date(now()));
+        log(`accepted ${n} items source=${v.source}`);   // רק כמות ומקור: בלי תוכן ובלי IP
         return send(res, 200, { accepted: n });
       });
       return;

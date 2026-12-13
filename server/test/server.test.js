@@ -114,3 +114,15 @@ test('list orders by number of distinct sources first, then count', async () => 
     assert.equal(store.list(db, 'pending')[0].text, 'זמר משותף');
   });
 });
+
+test('logs only the count and source of accepted contributions, never content or IP', async () => {
+  const lines = [];
+  await withServer(async (base) => {
+    await post(base, pack({ source: 'seder' }));
+    await post(base, pack({ schema: 2 }));   // נדחתה: לא נרשמת
+  }, { log: (l) => lines.push(l) });
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /accepted 2 .*source=seder/);
+  const all = lines.join('\n');
+  assert.ok(!all.includes('שם זמר חדש') && !all.includes('מרדכי') && !/127\.0\.0\.1|::1/.test(all));
+});

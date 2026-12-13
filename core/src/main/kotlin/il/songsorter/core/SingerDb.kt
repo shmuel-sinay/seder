@@ -20,17 +20,21 @@ class SingerDb {
     private var firstNameCache: Set<String>? = null
 
     /** האם המילה היא שם פרטי של זמר כלשהו במאגר (המילה הראשונה בשם). משמש להבחין בין "ושמעון" (ו' מחברת) לבין "וינד" (שם משפחה). */
+    /** כתיב מלא מול חסר ("בועז"/"בעז"): מסירים ו אחרי האות הראשונה. י לא, כדי ש"לייב" לא יהפוך ל"לב". משמש רק לניקוד דמיון לשם. */
+    private fun plainSpelling(w: String): String =
+        if (w.isEmpty() || Text.hebrewCount(w) == 0) w else w.take(1) + w.drop(1).filter { it != 'ו' }
+
     fun isFirstName(token: String): Boolean {
-        val set = firstNameCache ?: aliasToCanon.keys.mapNotNull { it.split(' ').firstOrNull()?.takeIf { t -> t.length >= 2 } }.toSet().also { firstNameCache = it }
-        return Text.key(token) in set
+        val set = firstNameCache ?: aliasToCanon.keys.mapNotNull { it.split(' ').firstOrNull()?.takeIf { t -> t.length >= 2 } }.map(::plainSpelling).toSet().also { firstNameCache = it }
+        return plainSpelling(Text.key(token)) in set
     }
 
     private var surnameCache: Set<String>? = null
 
     /** האם המילה מופיעה במאגר כשם משפחה (מילה שאינה ראשונה בשם של זמר כלשהו). */
     fun isSurname(token: String): Boolean {
-        val set = surnameCache ?: aliasToCanon.keys.flatMap { it.split(' ').drop(1) }.filter { it.length >= 3 }.toSet().also { surnameCache = it }
-        return Text.key(token) in set
+        val set = surnameCache ?: aliasToCanon.keys.flatMap { it.split(' ').drop(1) }.filter { it.length >= 3 }.map(::plainSpelling).toSet().also { surnameCache = it }
+        return plainSpelling(Text.key(token)) in set
     }
 
     /**

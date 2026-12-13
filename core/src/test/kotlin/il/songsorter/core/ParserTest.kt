@@ -191,6 +191,12 @@ class SongParserTest {
         assertEquals(false, NonMusic.isLecture("סוכות/שיר שמחה.mp3", "שיר שמחה", 200.0, null))
     }
 
+    @Test fun fullAndDefectiveSpellingBoostNameLikeness() {
+        val r = SongParser(TestData.db).parse(TestData.track("מוזיקה ישראלית/מוזיקה ישראלית - בעז שרעבי - הלוואי - קליפ.mp3"))
+        assertEquals(listOf("בעז שרעבי"), r.singers)
+        assertEquals("הלוואי", r.title)
+    }
+
     @Test fun durationKinds() {
         assertEquals(Kind.RINGTONE, AudioKinds.classify(20.0))
         assertEquals(Kind.SHORT, AudioKinds.classify(60.0))

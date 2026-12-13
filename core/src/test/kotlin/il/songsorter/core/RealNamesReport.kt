@@ -21,6 +21,7 @@ class RealNamesReport {
                 out.append(p.track.folderName).append(" / ").append(p.track.fileName).append('\n')
                 out.append("   -> ").append(if (p.singers.isEmpty()) "(לא מזוהה)" else p.singers.joinToString(" | "))
                     .append("   כותרת: ").append(p.title).append("   ").append((p.confidence * 100).toInt()).append("%")
+                    .append("   [").append(p.kind.name).append("]")
                     .append(if (p.conflict) " סתירה" else "").append('\n')
             }
             out.append("\nמזוהים: ${parsed.count { it.singers.isNotEmpty() }} מתוך ${parsed.size}; ודאות גבוהה (80%+): ${parsed.count { it.confidence >= 0.8 }}\n")

@@ -25,7 +25,7 @@ data class ContributionPack(
     fun toJson(): String = JSON.encodeToString(this)
 
     companion object {
-        private val JSON = Json { prettyPrint = true; ignoreUnknownKeys = true }
+        private val JSON = Json { prettyPrint = true; ignoreUnknownKeys = true; encodeDefaults = true }
         fun fromJson(s: String): ContributionPack = JSON.decodeFromString(s)
     }
 }
@@ -66,6 +66,9 @@ data class LearnedStore(val entries: List<LearnedEntry> = emptyList()) {
             corrections = pending.filter { it.kind == LearnedEntry.Kind.CORRECTION }.map { Correction(it.text, it.singer) }.distinct(),
         )
     }
+
+    /** כל מה שנלמד ועוד לא נשלח, כחבילה אחת; null אם אין כלום. */
+    fun offer(appVersion: String): ContributionPack? = buildPack(appVersion).takeUnless { it.isEmpty }
 
     fun markShared(pack: ContributionPack): LearnedStore = LearnedStore(entries.map { e ->
         val inPack = when (e.kind) {

@@ -28,8 +28,8 @@ data class AppSettings(
     val writeTags: Boolean = false,
     val excluded: List<String> = emptyList(),
     val theme: Int = 0,
-    val endpoint: String = "",
-    val wifiOnly: Boolean = true,
+    /** להציע בסוף סידור לשלוח את מה שנלמד לשרת הקהילה (תמיד באישור). */
+    val askToShare: Boolean = true,
     val autoMode: Boolean = false,
 ) {
     fun toPlanSettings() = PlanSettings(
@@ -56,8 +56,7 @@ class Prefs(ctx: Context) {
         writeTags = sp.getBoolean("writeTags", false),
         excluded = sp.getString("excluded", "")!!.split('\n').filter { it.isNotBlank() },
         theme = sp.getInt("theme", 0),
-        endpoint = sp.getString("endpoint", "")!!,
-        wifiOnly = sp.getBoolean("wifiOnly", true),
+        askToShare = sp.getBoolean("askToShare", true),
         autoMode = sp.getBoolean("autoMode", false),
     )
 
@@ -74,8 +73,7 @@ class Prefs(ctx: Context) {
             .putBoolean("writeTags", s.writeTags)
             .putString("excluded", s.excluded.joinToString("\n"))
             .putInt("theme", s.theme)
-            .putString("endpoint", s.endpoint)
-            .putBoolean("wifiOnly", s.wifiOnly)
+            .putBoolean("askToShare", s.askToShare)
             .putBoolean("autoMode", s.autoMode)
             .apply()
     }

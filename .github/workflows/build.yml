@@ -15,24 +15,24 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: gradle/actions/setup-gradle@v4
       - name: Core tests
         run: ./gradlew :core:test --console=plain
-      - name: Build APKs (offline + online)
-        run: ./gradlew :app:assembleOfflineDebug :app:assembleOnlineDebug --console=plain
+      - name: Server tests
+        run: node --test "server/test/*.test.js"
+      - name: Build APK
+        run: ./gradlew :app:assembleDebug --console=plain
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: core-test-report
           path: core/build/reports/tests/test
-      - name: Upload offline APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SongSorter-offline-debug
-          path: app/build/outputs/apk/offline/debug/app-offline-debug.apk
-      - name: Upload online APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: SongSorter-online-debug
-          path: app/build/outputs/apk/online/debug/app-online-debug.apk
+          name: SongSorter-debug
+          path: app/build/outputs/apk/debug/app-debug.apk

@@ -1,0 +1,8 @@
+{
+  "name": "songsorter-community-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Small community server for the song sorter app: accepts anonymous contributions, publishes only what was manually approved.",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node server.js", "test": "node --test \"test/*.test.js\"" }
+}

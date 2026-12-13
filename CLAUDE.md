@@ -3,9 +3,10 @@
 אפליקציית אנדרואיד 11 (Kotlin + Compose) לסידור שירים בכרטיס/זיכרון, 100% אופליין.
 
 - `core/` - מנוע ב-Kotlin טהור (JVM), נבדק ב-JUnit: נרמול טקסט ותיקון ג'יבריש, מאגר זמרים, ניתוח שם/תגיות, כפילויות, תכנון, ביצוע+שחזור, ID3, BPM, תרומות.
-- `app/` - ממשק Compose (סגנון "רגוע"), סריקה, ViewModel. שני flavors: `offline` (בלי הרשאת INTERNET) ו-`online` (שליחת תרומות בהסכמה).
+- `app/` - ממשק Compose (סגנון "רגוע"), סריקה, ViewModel. גרסה אחת (בלי flavors) עם הרשאת רשת, רק לשליחת לקחים באישור. כתובת השרת בבנייה: `-PcommunityUrl=...` (ריק = בלי הצעת שיתוף).
 - `core/src/main/resources/singers.csv` - מאגר זמרים (כינוי,שם קנוני), מקור: NHLOCAL/Singles-Sorter (MIT).
-- בדיקות: `./gradlew :core:test`. בנייה: `./gradlew :app:assembleOfflineDebug`. דורש JDK 21.
+- בדיקות: `./gradlew :core:test`. בנייה: `./gradlew :app:assembleDebug`. דורש JDK 21.
+- `server/` - שרת קהילה קטן ב-Node (בלי תלויות): מקבל תרומות אנונימיות, מפרסם רק מה שאושר ידנית. בדיקות: `node --test "server/test/*.test.js"`.
 - פירוט: README.md, docs/community-api.md.
 
 ## מצב

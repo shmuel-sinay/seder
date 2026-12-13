@@ -356,6 +356,21 @@ class ContributionTest {
         assertEquals(listOf("זמר א"), store.buildPack("1", pick).newSingers)
     }
 
+    @Test fun packJsonAlwaysIncludesSchemaSoServerCanValidateIt() {
+        val json = ContributionPack(appVersion = "1.1.2", newSingers = listOf("זמר א")).toJson()
+        assertTrue(json.contains("\"schema\": 1"), json)
+    }
+
+    @Test fun offerIsNullWhenNothingPendingAndHasAllPendingOtherwise() {
+        val db = SingerDb()
+        assertEquals(null, LearnedStore().offer("1"))
+        var store = LearnedStore().learn(db, null, null, "זמר א").learn(db, null, null, "זמר ב")
+        val offer = store.offer("1")!!
+        assertEquals(listOf("זמר א", "זמר ב"), offer.newSingers)
+        store = store.markShared(offer)
+        assertEquals(null, store.offer("1"))
+    }
+
     @Test fun importPackAddsSingersOffline() {
         val db = SingerDb()
         val n = Packs.apply(db, ContributionPack(newSingers = listOf("זמר ג"), aliases = listOf(AliasEntry("ZG", "זמר ג"))))

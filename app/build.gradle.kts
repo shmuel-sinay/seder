@@ -24,13 +24,8 @@ android {
         versionName = "1.1.2"
     }
 
-    flavorDimensions += "net"
-    productFlavors {
-        // גרסה בלי הרשאת אינטרנט בכלל (מתאימה למכשירים חסומים). תרומה רק דרך קובץ.
-        create("offline") { dimension = "net"; buildConfigField("boolean", "ONLINE", "false") }
-        // אותה אפליקציה + שליחה אופציונלית של תרומות לציבור, בהסכמה מפורשת.
-        create("online") { dimension = "net"; applicationIdSuffix = ".online"; versionNameSuffix = "-online"; buildConfigField("boolean", "ONLINE", "true") }
-    }
+    // כתובת שרת הקהילה: -PcommunityUrl=https://... בזמן הבנייה. ריקה = אין הצעת שיתוף בסוף סידור.
+    defaultConfig.buildConfigField("String", "COMMUNITY_URL", "\"${project.findProperty("communityUrl") ?: ""}\"")
 
     buildFeatures { compose = true; buildConfig = true }
     sourceSets["main"].assets.srcDir("../core/src/main/resources")

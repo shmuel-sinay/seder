@@ -353,27 +353,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------- קהילה ----------
 
-    fun pendingEntries(): List<LearnedEntry> = learned.entries.filter { !it.shared }
+    val singerCount: Int get() = library.db.size
 
-    fun buildPack(selected: Set<LearnedEntry>): ContributionPack = learned.buildPack(BuildConfig.VERSION_NAME, selected)
+    /** הצעה לשיתוף בסוף סידור: כל מה שנלמד ועוד לא נשלח. null כשאין מה לשלוח, אין שרת, או שהמשתמש ביקש לא לשאול. */
+    fun shareOffer(): ContributionPack? =
+        if (settings.askToShare && Uploader.configured) learned.offer(BuildConfig.VERSION_NAME) else null
 
-    fun exportPack(pack: ContributionPack): String? = runCatching {
-        val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS).path).apply { mkdirs() }
-        val f = File(dir, "songsorter-contribution-${System.currentTimeMillis()}.json")
-        f.writeText(pack.toJson())
-        library.update(learned.markShared(pack)); learned = library.learned
-        f.path
-    }.getOrNull()
-
-    fun importPack(file: File): String = runCatching {
-        val pack = ContributionPack.fromJson(file.readText())
-        "יובאו ${Packs.apply(library.db, pack)} רשומות למאגר הזמרים"
-    }.getOrElse { "הקובץ לא תקין: ${it.message}" }
-
-    fun upload(pack: ContributionPack) {
-        if (pack.isEmpty || busy != Busy.None) return
+    /** שולח באישור המשתמש. מסמן כנשלח רק אם השרת אישר. */
+    fun share(pack: ContributionPack) {
+        if (pack.isEmpty) return
         viewModelScope.launch {
-            val r = withContext(Dispatchers.IO) { Uploader.send(getApplication(), settings.endpoint, pack.toJson(), settings.wifiOnly) }
+            val r = withContext(Dispatchers.IO) { Uploader.send(getApplication(), pack.toJson()) }
             if (r.ok) { library.update(learned.markShared(pack)); learned = library.learned }
             message = r.message
         }

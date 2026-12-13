@@ -343,7 +343,6 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("שינוי תיקיית פלט") }, leadingIcon = { Icon(Icons.Default.DriveFileMove, null) }, onClick = { menu = false; pickOut = true })
                         DropdownMenuItem(text = { Text("השוואה אקוסטית לקבצים לא מזוהים") }, leadingIcon = { Icon(Icons.Default.GraphicEq, null) }, onClick = { menu = false; vm.matchUnknownsAcoustically() })
-                        DropdownMenuItem(text = { Text("ייצוא דוח") }, leadingIcon = { Icon(Icons.Default.Description, null) }, onClick = { menu = false; vm.message = vm.exportReport()?.let { "הדוח נשמר: $it" } ?: "השמירה נכשלה" })
                         DropdownMenuItem(text = { Text("סריקה מחדש") }, leadingIcon = { Icon(Icons.Default.Refresh, null) }, onClick = { menu = false; vm.scan() })
                     }
                 }
@@ -519,6 +518,15 @@ private fun SingerDialog(db: SingerDb, items: List<PlanItem>, onDismiss: () -> U
 @Composable
 private fun ResultScreen(vm: AppViewModel, r: ApplyResult) {
     val c = MaterialTheme.colorScheme
+    // הצעה לשלוח לקחים: רק אם יש מה לשלוח, יש שרת, והמשתמש לא ביקש שלא נשאל. נשלח רק אחרי לחיצה על "שלח".
+    val offer = remember(r) { vm.shareOffer() }
+    var offerOpen by remember(r) { mutableStateOf(offer != null) }
+    if (offerOpen && offer != null) ShareLessonsDialog(
+        pack = offer,
+        onSend = { offerOpen = false; vm.share(offer) },
+        onLater = { offerOpen = false },
+        onNever = { offerOpen = false; vm.update { it.copy(askToShare = false) } },
+    )
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Spacer(Modifier.height(36.dp))
         Avatar("", StatusColors.ready, 72, Icons.Default.Check)
@@ -541,12 +549,34 @@ private fun ResultScreen(vm: AppViewModel, r: ApplyResult) {
             ListRow(Icons.AutoMirrored.Filled.Undo, "ביטול הסידור", "מחזיר כל קובץ למקום המקורי", onClick = { vm.history.firstOrNull { !it.rolledBack }?.let { vm.rollback(it) } })
             Divider()
             ListRow(Icons.Default.CleaningServices, "ניקוי תיקיות ריקות", "אפשר לבטל גם את זה", onClick = { vm.cleanEmptyFolders() })
-            Divider()
-            ListRow(Icons.Default.Description, "ייצוא דוח", "קובץ טקסט בתיקיית ההורדות", onClick = { vm.message = vm.exportReport()?.let { "הדוח נשמר: $it" } ?: "השמירה נכשלה" })
         }
         Spacer(Modifier.height(20.dp))
         Button(onClick = { vm.dismissResult() }, shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(52.dp)) { Text("סידור חדש") }
     }
+}
+
+/** "האם אתה מוכן שנשתמש בלקחים מהפעילות שלך": קצר ופשוט, עם אפשרות לראות בדיוק מה יישלח. */
+@Composable
+private fun ShareLessonsDialog(pack: ContributionPack, onSend: () -> Unit, onLater: () -> Unit, onNever: () -> Unit) {
+    var details by remember { mutableStateOf(false) }
+    val items = pack.newSingers.map { "זמר חדש: $it" } + pack.aliases.map { "כינוי: ${it.alias} = ${it.singer}" } + pack.corrections.map { "${it.fileText} = ${it.singer}" }
+    AlertDialog(
+        onDismissRequest = onLater, shape = MaterialTheme.shapes.large, title = { Text("לעזור לשפר את הזיהוי?") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("בזמן הסידור האפליקציה למדה ${items.size} דברים מהתיקונים שלך. אפשר לשלוח אותם עכשיו לשרת, זה לוקח כמה שניות, והזיהוי ישתפר לכולם בעדכון הבא.", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                Text("נשלחים רק שמות זמרים וכינויים. בלי נתיבים, בלי שמות תיקיות ובלי שום פרט מזהה.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = { details = !details }) { Text(if (details) "הסתר" else "מה בדיוק יישלח?") }
+                if (details) items.take(30).forEach { Text(iso(it), style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 2.dp)) }
+                if (details && items.size > 30) Text("ועוד ${items.size - 30}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { Button(onClick = onSend) { Text("שלח") } },
+        dismissButton = {
+            Row { TextButton(onClick = onLater) { Text("לא עכשיו") }; TextButton(onClick = onNever) { Text("אל תשאל שוב") } }
+        },
+    )
 }
 
 // ------------------------------------------------------------------ שחזור
@@ -585,20 +615,36 @@ private fun HistoryScreen(vm: AppViewModel) {
     }
 }
 
-// ------------------------------------------------------------------ עוד: העדפות, כלים, קהילה
+// ------------------------------------------------------------------ עוד: העדפות וכלים
 
+/** שורת הגדרה: כותרת, הערך הנוכחי, ולחיצה פותחת בחירה עם הסבר קצר לכל אפשרות. */
 @Composable
-private fun <T> ChoiceRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
-    Text(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { (v, label) -> FilterChip(selected = v == selected, onClick = { onSelect(v) }, label = { Text(label, maxLines = 1, softWrap = false) }) }
-    }
+private fun <T> PickRow(icon: ImageVector, title: String, options: List<Triple<T, String, String>>, selected: T, onSelect: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ListRow(icon, title, options.firstOrNull { it.first == selected }?.second, onClick = { open = true }, trailing = { Icon(Icons.Default.ChevronLeft, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
+    if (open) AlertDialog(
+        onDismissRequest = { open = false }, shape = MaterialTheme.shapes.large, title = { Text(title) },
+        text = {
+            Column {
+                options.forEach { (v, name, desc) ->
+                    Row(Modifier.fillMaxWidth().clickable { onSelect(v); open = false }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = v == selected, onClick = { onSelect(v); open = false })
+                        Column(Modifier.padding(start = 4.dp)) {
+                            Text(name, style = MaterialTheme.typography.bodyLarge)
+                            if (desc.isNotBlank()) Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text("סגור") } },
+    )
 }
 
 @Composable
 private fun SwitchRow(label: String, sub: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) { Text(label, style = MaterialTheme.typography.bodyLarge); if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
@@ -607,85 +653,73 @@ private fun SwitchRow(label: String, sub: String? = null, checked: Boolean, onCh
 private fun MoreScreen(vm: AppViewModel) {
     val s = vm.settings
     var addExcluded by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<ContributionPack?>(null) }
-    val pending = remember(vm.learned) { vm.pendingEntries() }
-    val selected = remember(vm.learned) { mutableStateListOf<LearnedEntry>().also { it.addAll(pending) } }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        ScreenHeader("עוד")
+        ScreenHeader("עוד", "איך הסידור עובד, ועוד כמה כלים")
 
-        Label("איך לסדר")
+        Label("איך לסדר את השירים")
         Panel {
-            ChoiceRow("תיקיות אות (א / זמר / שיר)", AlphaMode.entries.map { it to it.label }, s.alpha) { v -> vm.update { it.copy(alpha = v) } }
-            Text("אוטומטי: תיקיות אות רק כשיש יותר מ-25 זמרים", Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            PickRow(Icons.Default.SortByAlpha, "חלוקה לפי אות", listOf(
+                Triple(AlphaMode.AUTO, "לפי הצורך", "רק כשיש יותר מ-25 זמרים"),
+                Triple(AlphaMode.ALWAYS, "תמיד", "א / שם הזמר / שיר"),
+                Triple(AlphaMode.NEVER, "אף פעם", "כל זמר בתיקייה משלו"),
+            ), s.alpha) { v -> vm.update { it.copy(alpha = v) } }
             Divider()
-            ChoiceRow("אלבומים", AlbumMode.entries.map { it to it.label }, s.albums) { v -> vm.update { it.copy(albums = v) } }
-            ChoiceRow("שמות קבצים", Naming.entries.map { it to it.label }, s.naming) { v -> vm.update { it.copy(naming = v) } }
-            ChoiceRow("דואטים", DuetPolicy.entries.map { it to it.label }, s.duets) { v -> vm.update { it.copy(duets = v) } }
-            ChoiceRow("קבצים בלי זמר מזוהה", UnknownPolicy.entries.map { it to it.label }, s.unknown) { v -> vm.update { it.copy(unknown = v) } }
+            PickRow(Icons.Default.Album, "אלבומים", listOf(
+                Triple(AlbumMode.KEEP_FOLDERS, "להשאיר אלבומים שלמים ביחד", ""),
+                Triple(AlbumMode.TAGGED, "לפי האלבום שכתוב בקובץ", ""),
+                Triple(AlbumMode.NONE, "בלי תיקיות אלבום", "כל השירים של הזמר ביחד"),
+            ), s.albums) { v -> vm.update { it.copy(albums = v) } }
             Divider()
-            SwitchRow("הפרדה לפי אורך (ניסיוני)", "קטעים קצרים, רינגטונים ומחרוזות ארוכות בתיקיות נפרדות. כבוי כברירת מחדל", s.separateByLength) { v -> vm.update { it.copy(separateByLength = v) } }
+            PickRow(Icons.Default.Edit, "שם הקובץ", listOf(
+                Triple(Naming.TITLE, "שם השיר בלבד", "למשל: ברכה.mp3"),
+                Triple(Naming.SINGER_TITLE, "זמר - שיר", "למשל: מרדכי בן דוד - ברכה.mp3"),
+                Triple(Naming.KEEP, "להשאיר כמו שהוא", "בלי לשנות את שם הקובץ"),
+            ), s.naming) { v -> vm.update { it.copy(naming = v) } }
             Divider()
-            SwitchRow("כתיבת תגיות ל-MP3", "מוסיף שם זמר ושיר בתוך הקובץ. התגית הישנה נשמרת וחוזרת בביטול.", s.writeTags) { v -> vm.update { it.copy(writeTags = v) } }
+            PickRow(Icons.Default.Groups, "שיר של כמה זמרים", listOf(
+                Triple(DuetPolicy.PRIMARY_PLUS_PLAYLIST, "אצל הזמר הראשון", "ואצל השני ברשימת השמעה, בלי לשכפל קבצים"),
+                Triple(DuetPolicy.FOLDER, "תיקייה נפרדת לדואטים", ""),
+                Triple(DuetPolicy.COPY_ALL, "עותק אצל כל אחד", "תופס יותר מקום"),
+            ), s.duets) { v -> vm.update { it.copy(duets = v) } }
+            Divider()
+            PickRow(Icons.Default.HelpOutline, "קבצים שלא זוהו", listOf(
+                Triple(UnknownPolicy.LEAVE, "להשאיר במקומם", "הכי בטוח"),
+                Triple(UnknownPolicy.MOVE_TO_FOLDER, "להעביר לתיקיית 'לא מסודר'", "כדי שיהיו במקום אחד"),
+            ), s.unknown) { v -> vm.update { it.copy(unknown = v) } }
+            Divider()
+            SwitchRow("לכתוב שם זמר ושיר בתוך הקובץ", "בקבצי MP3 בלבד. הפרטים הישנים נשמרים וחוזרים אם מבטלים את הסידור.", s.writeTags) { v -> vm.update { it.copy(writeTags = v) } }
+            Divider()
+            SwitchRow("להפריד לפי אורך (ניסיוני)", "קטעים קצרים, רינגטונים ומחרוזות ארוכות בתיקיות נפרדות", s.separateByLength) { v -> vm.update { it.copy(separateByLength = v) } }
         }
 
-        Label("תיקיות שמוחרגות")
+        Label("תיקיות שהאפליקציה מדלגת עליהן")
         Panel {
-            Text("תמיד מוחרגות: הקלטות שיחה, וואטסאפ, טלגרם, רינגטונים, התראות, Android ותיקיות עם .nomedia", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("הקלטות שיחה, וואטסאפ, טלגרם, רינגטונים והתראות מדולגים תמיד. אפשר להוסיף עוד תיקיות.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             s.excluded.forEach { e -> Divider(); ListRow(Icons.Default.Block, iso(e.substringAfterLast('/')), iso(e), trailing = { IconButton(onClick = { vm.update { it.copy(excluded = it.excluded - e) } }) { Icon(Icons.Default.Delete, "הסר") } }) }
             Divider()
-            ListRow(Icons.Default.Add, "הוספת תיקייה להחרגה", onClick = { addExcluded = true })
+            ListRow(Icons.Default.Add, "הוספת תיקייה", onClick = { addExcluded = true })
         }
 
         Label("כלים")
         Panel {
-            ListRow(Icons.Default.GraphicEq, "ניתוח קצב ורשימות מצב רוח", "שקט, בינוני וקצבי, לפי קצב השיר. דורש סריקה קודם.", onClick = { vm.analyzeMoods() })
+            ListRow(Icons.Default.GraphicEq, "רשימות לפי קצב השיר", "שקט, בינוני וקצבי. צריך לסרוק קודם.", onClick = { vm.analyzeMoods() })
             Divider()
-            ListRow(Icons.Default.CleaningServices, "ניקוי תיקיות ריקות", "במקור וביעד. אפשר לבטל.", onClick = { vm.cleanEmptyFolders() })
-            Divider()
-            SwitchRow("מראה כהה", null, s.theme == 2) { v -> vm.update { it.copy(theme = if (v) 2 else 1) } }
+            ListRow(Icons.Default.CleaningServices, "ניקוי תיקיות ריקות", "בתיקיית המקור ובתיקיית היעד. אפשר לבטל.", onClick = { vm.cleanEmptyFolders() })
         }
 
-        Label("קהילה (${pending.size} ממתינים לשיתוף)")
-        Panel {
-            Text("כל תיקון שלך נלמד מיד על המכשיר. אפשר גם לשתף אותו כדי שהזיהוי ישתפר לכולם. נשלחים רק שמות זמרים, כינויים וטקסט שם קובץ שתבחר. בלי נתיבים, תיקיות או תגיות.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            pending.forEach { e ->
-                Divider()
-                Row(Modifier.fillMaxWidth().clickable { if (e in selected) selected.remove(e) else selected.add(e) }.padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = e in selected, onCheckedChange = { if (it) selected.add(e) else selected.remove(e) })
-                    Text(iso(when (e.kind) { LearnedEntry.Kind.NEW_SINGER -> "זמר חדש: ${e.singer}"; LearnedEntry.Kind.ALIAS -> "כינוי: ${e.text} = ${e.singer}"; LearnedEntry.Kind.CORRECTION -> "${e.text} = ${e.singer}" }), style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            Divider()
-            ListRow(Icons.Default.Visibility, "תצוגה מקדימה ושיתוף", "רואים בדיוק מה ישותף", onClick = { if (selected.isNotEmpty()) preview = vm.buildPack(selected.toSet()) else vm.message = "אין מה לשתף" })
-            Divider()
-            ListRow(Icons.Default.FileOpen, "ייבוא חבילת זמרים", "קובץ json מהקהילה, עובד גם בלי אינטרנט", onClick = { importing = true })
-            if (!Uploader.available) Text("גרסה זו נבנתה בלי הרשאת אינטרנט בכוונה. ייצא קובץ והעבר אותו ממכשיר אחר.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (Uploader.available) {
-            Label("שרת קהילה")
+        Label("מראה")
+        Panel { SwitchRow("מצב כהה", null, s.theme == 2) { v -> vm.update { it.copy(theme = if (v) 2 else 1) } } }
+
+        if (Uploader.configured) {
+            Label("שיפור הזיהוי")
             Panel {
-                OutlinedTextField(s.endpoint, { v -> vm.update { it.copy(endpoint = v.trim()) } }, label = { Text("כתובת https לשליחת תרומות") }, singleLine = true, modifier = Modifier.padding(16.dp).fillMaxWidth())
-                SwitchRow("שליחה ב-Wi-Fi בלבד", null, s.wifiOnly) { v -> vm.update { it.copy(wifiOnly = v) } }
+                SwitchRow("להציע לי לשלוח לקחים אחרי סידור", "אפשר לשלוח את מה שהאפליקציה למדה מהתיקונים שלך: שמות זמרים וכינויים בלבד. שום דבר לא נשלח בלי אישור שלך.", s.askToShare) { v -> vm.update { it.copy(askToShare = v) } }
             }
         }
-        Text("מסדר שירים ${BuildConfig.VERSION_NAME}", Modifier.fillMaxWidth().padding(24.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+
+        Text("מסדר שירים ${BuildConfig.VERSION_NAME}  ·  ${vm.singerCount} זמרים במאגר\nהכל קורה על המכשיר", Modifier.fillMaxWidth().padding(24.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
     }
-    preview?.let { pack ->
-        AlertDialog(
-            onDismissRequest = { preview = null }, shape = MaterialTheme.shapes.large, title = { Text("זה בדיוק מה שישותף") },
-            text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text(pack.toJson(), style = MaterialTheme.typography.bodySmall) } },
-            confirmButton = {
-                Row {
-                    TextButton(onClick = { vm.message = vm.exportPack(pack)?.let { "נשמר בקובץ: $it" } ?: "השמירה נכשלה"; preview = null }) { Text("שמור כקובץ") }
-                    if (Uploader.available) Button(onClick = { vm.upload(pack); preview = null }, enabled = vm.settings.endpoint.startsWith("https://")) { Text("שלח") }
-                }
-            },
-            dismissButton = { TextButton(onClick = { preview = null }) { Text("ביטול") } },
-        )
-    }
-    if (importing) FolderPicker(start = "/storage/emulated/0/Download", roots = vm.roots, files = true, onDismiss = { importing = false }, onPick = { path -> importing = false; vm.message = vm.importPack(File(path)) })
     if (addExcluded) FolderPicker(start = vm.roots.first(), roots = vm.roots, onDismiss = { addExcluded = false }, onPick = { d -> vm.update { it.copy(excluded = (it.excluded + d).distinct()) }; addExcluded = false })
 }
 

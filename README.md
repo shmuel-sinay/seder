@@ -27,15 +27,14 @@
 
 ## קהילה
 כל תיקון ידני נלמד מיד במאגר המקומי. אפשר לשתף את מה שנלמד:
-- בגרסת `offline` (ללא הרשאת אינטרנט): ייצוא לקובץ JSON וייבוא חבילות מהקהילה.
-- בגרסת `online`: גם שליחה לשרת, רק אחרי תצוגה מקדימה של התוכן המדויק ובאישור. ראו `docs/community-api.md`.
+- בסוף סידור האפליקציה מציעה לשלוח לשרת הקהילה את מה שלמדה מהתיקונים שלך (שמות זמרים וכינויים בלבד, בלי נתיבים ובלי מזהה מכשיר). שום דבר לא נשלח בלי לחיצה על "שלח", אפשר לראות מה יישלח, ואפשר לבקש שלא ישאלו שוב. ראו `docs/community-api.md` ו-`server/`.
 
 ## בנייה
 דורש JDK 21 ו-Android SDK 36.
 
 ```bash
 ./gradlew :core:test
-./gradlew :app:assembleOfflineDebug :app:assembleOnlineDebug
+./gradlew :app:assembleDebug
 ```
 
 APK ב-`app/build/outputs/apk/`. ב-GitHub Actions כל push בונה ומעלה את שני ה-APK כ-artifacts.

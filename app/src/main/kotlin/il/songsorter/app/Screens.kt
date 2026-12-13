@@ -370,6 +370,22 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
                 TextButton(onClick = { vm.setApprovedBulk(shown.map { it.source }, false) }) { Text("בטל את כולם") }
             }
         }
+        if (filter == Bucket.REVIEW) {
+            val groups = remember(plan) { ReviewGroups.of(plan.items) }
+            if (groups.isNotEmpty()) {
+                // אישור אלבום שלם בלחיצה: זמר מוצע + תיקיית מקור משותפת
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    groups.forEach { g ->
+                        val done = g.sources.all { s -> plan.items.firstOrNull { it.source == s }?.approved == true }
+                        AssistChip(
+                            onClick = { vm.setApprovedBulk(g.sources, !done) },
+                            label = { Text("${g.singer} · ${g.folder} (${g.sources.size})", maxLines = 1, softWrap = false) },
+                            leadingIcon = { Icon(if (done) Icons.Default.CheckCircle else Icons.Default.DoneAll, null, Modifier.size(16.dp)) },
+                        )
+                    }
+                }
+            }
+        }
         val needs = plan.count(Bucket.UNKNOWN) + plan.count(Bucket.REVIEW)
         if (filter == null && needs > 0) {
             Surface(Modifier.fillMaxWidth().clickable { filter = if (plan.count(Bucket.UNKNOWN) > 0) Bucket.UNKNOWN else Bucket.REVIEW }, color = c.tertiaryContainer) {

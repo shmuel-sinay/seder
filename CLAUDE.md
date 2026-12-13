@@ -7,7 +7,7 @@
 - `core/src/main/resources/singers.csv` - מאגר זמרים (כינוי,שם קנוני), מקור: NHLOCAL/Singles-Sorter (MIT).
 - בדיקות: `./gradlew :core:test`. בנייה: `./gradlew :app:assembleDebug`. דורש JDK 21.
 - `server/` - שרת קהילה קטן ב-Node (בלי תלויות): מקבל תרומות אנונימיות, מפרסם רק מה שאושר ידנית. בדיקות: `node --test "server/test/*.test.js"`.
-- פירוט: README.md, docs/community-api.md.
+- **להמשך עבודה (סוכן חדש): קראו `HANDOFF.md` ואת `docs/handoff-requirements.md`.** פירוט נוסף: README.md, docs/community-api.md, docs/integration-guide-for-other-app.md.
 
 ## מצב
 - הליבה והאפליקציה מתקמפלות; בדיקות הליבה עוברות. נבדק על אמולטור Android 11 רשמי של גוגל (AVD sst30): סריקה, דף פרטים, יצירת תיקייה, ביצוע, שחזור (md5 זהה לפני/אחרי). ביצועי הליבה נמדדו על PC: 10,000 קבצים = 2.5 שנ' ניתוח, 30,000 = 6 שנ'. monkey על הגרסה החדשה: 1,600 אירועים, בלי קריסה. עוד לא נבדק: R8, וזמן סריקה (תגיות/אקוסטיקה) על מכשיר אמיתי עם 10,000+ קבצים.

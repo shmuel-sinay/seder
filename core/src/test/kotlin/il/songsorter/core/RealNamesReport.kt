@@ -12,7 +12,10 @@ class RealNamesReport {
         for ((input, output) in listOf("C:/sst_run1/jm_files.txt" to "C:/sst_run1/jm_report.txt", "C:/sst_run1/real_names.txt" to "C:/sst_run1/real_report.txt", "C:/sst_run1/real_all.txt" to "C:/sst_run1/real_all_report.txt")) {
             val f = File(input)
             if (!f.isFile) continue
-            val parser = SongParser(TestData.db)
+            // כמו באפליקציה: מאגר מאומת + רשימה משלימה "לבדיקה"
+            val db = SongParser::class.java.getResourceAsStream("/singers.csv")!!.readBytes().toString(Charsets.UTF_8).let { SingerDb.fromCsv(it) }
+                .also { d -> SongParser::class.java.getResourceAsStream("/singers_review.csv")?.let { d.addReviewCsv(it.readBytes().toString(Charsets.UTF_8)) } }
+            val parser = SongParser(db)
             val tracks = f.readLines(Charsets.UTF_8).map { it.trim() }.filter { it.isNotEmpty() }
                 .map { TrackInfo(it.replace("\\", "/"), 5_000_000, 200.0, 192) }
             val parsed = parser.parseAll(tracks)

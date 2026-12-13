@@ -27,7 +27,7 @@ class SingerDb {
         if (w.isEmpty() || Text.hebrewCount(w) == 0) w else w.take(1) + w.drop(1).filter { it != 'ו' }
 
     fun isFirstName(token: String): Boolean {
-        val set = firstNameCache ?: aliasToCanon.keys.mapNotNull { it.split(' ').firstOrNull()?.takeIf { t -> t.length >= 2 } }.map(::plainSpelling).toSet().also { firstNameCache = it }
+        val set = firstNameCache ?: verifiedAliases().mapNotNull { it.split(' ').firstOrNull()?.takeIf { t -> t.length >= 2 } }.map(::plainSpelling).toSet().also { firstNameCache = it }
         return plainSpelling(Text.key(token)) in set
     }
 
@@ -35,7 +35,7 @@ class SingerDb {
 
     /** האם המילה מופיעה במאגר כשם משפחה (מילה שאינה ראשונה בשם של זמר כלשהו). */
     fun isSurname(token: String): Boolean {
-        val set = surnameCache ?: aliasToCanon.keys.flatMap { it.split(' ').drop(1) }.filter { it.length >= 3 }.map(::plainSpelling).toSet().also { surnameCache = it }
+        val set = surnameCache ?: verifiedAliases().flatMap { it.split(' ').drop(1) }.filter { it.length >= 3 }.map(::plainSpelling).toSet().also { surnameCache = it }
         return plainSpelling(Text.key(token)) in set
     }
 
@@ -51,6 +51,9 @@ class SingerDb {
     val singers: Set<String> get() = canonicals
 
     fun isReviewOnly(canonical: String): Boolean = canonical in reviewOnly
+
+    /** כינויים של זמרים מאומתים בלבד: רשימת "לבדיקה" לא מזינה את היוריסטיקת שם פרטי ומשפחה. */
+    private fun verifiedAliases(): List<String> = aliasToCanon.filterValues { it !in reviewOnly }.keys.toList()
 
     /** מוסיף זמרים מרשימה משלימה לא מאומתת. שם שכבר קיים במאגר הרגיל (בכל כתיב) לא משתנה. */
     fun addReviewCsv(csv: String) {

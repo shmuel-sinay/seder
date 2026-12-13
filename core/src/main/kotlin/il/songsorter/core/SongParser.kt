@@ -318,6 +318,10 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         val album = t.tagAlbum?.let { Text.fixMojibake(it).trim() }?.takeUnless { isJunk(it) } ?: folderAlbum
         // סולנים לפני הרכבים (מקהלות, להקות), כדי שהתיקייה תיקרא על שם הזמר
         singers = singers.filterNot(::isEnsemble) + singers.filter(::isEnsemble)
+        // שם מהרשימה המשלימה (לא מאומתת) נחשב רק כשאין בקובץ זמר מאומת: אחרת הוא בדרך כלל חלק מהכותרת
+        if (override.isNullOrEmpty() && singers.any { s -> db.lookup(s)?.let { !db.isReviewOnly(it) } == true }) {
+            singers = singers.filterNot { s -> db.lookup(s)?.let(db::isReviewOnly) == true }
+        }
         val newNames = singers.filter { db.lookup(it) == null || Text.key(it) in batchKeys || db.lookup(it)?.let(db::isReviewOnly) == true }
         val hasNewName = newNames.isNotEmpty()
         if (hasNewName && !(override != null && override.isNotEmpty())) confidence = minOf(confidence, 0.7)

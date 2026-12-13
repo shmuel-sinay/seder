@@ -29,4 +29,17 @@ class ReviewDbTest {
         d.addSinger("אוראל בלס")
         assertFalse(d.isReviewOnly("אוראל בלס"))
     }
+
+    @Test fun reviewOnlyNameNeverDisplacesAVerifiedSingerInTheSameFile() {
+        val d = SingerDb.fromCsv("שלמה ארצי,שלמה ארצי\n").also { it.addReviewCsv("ישראל דרור,ישראל דרור\n") }
+        val r = SongParser(d).parse(TestData.track("/x/שלמה ארצי/שלמה ארצי - שיר ישראלי - דרור - בדרך לירושלים - אהוד מנור שלמה ארצי.mp3"))
+        assertEquals(listOf("שלמה ארצי"), r.singers)
+    }
+
+    @Test fun reviewOnlyNamesDoNotFeedFirstNameAndSurnameHeuristics() {
+        val d = SingerDb.fromCsv("מרדכי בן דוד,מרדכי בן דוד\n").also { it.addReviewCsv("אנו נושאים,אנו נושאים\n") }
+        assertFalse(d.isFirstName("אנו"))
+        assertFalse(d.isSurname("נושאים"))
+        assertTrue(d.isFirstName("מרדכי"))
+    }
 }

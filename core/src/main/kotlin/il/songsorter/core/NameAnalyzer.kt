@@ -88,6 +88,10 @@ class NameAnalyzer(private val db: SingerDb) {
             } else cur.add(tk)
         }
         out.add(cur.joinToString(" "))
+        // "אלירן אלבז וציון גולן": שני שמות של שתי מילים עם ו' צמודה לשם השני, גם כששניהם לא במאגר
+        if (out.size == 1 && toks.size in 4..5 && toks[2].length > 2 && toks[2].startsWith("ו")) {
+            return listOf(toks.take(2).joinToString(" "), (listOf(toks[2].substring(1)) + toks.drop(3)).joinToString(" "))
+        }
         return out.map { it.trim() }.filter { it.isNotEmpty() }
     }
 

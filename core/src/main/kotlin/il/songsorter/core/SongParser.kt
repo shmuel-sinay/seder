@@ -26,7 +26,10 @@ data class TrackInfo(
     val ancestorFolderName: String get() = folderPath.substringBeforeLast('/', "").substringBeforeLast('/', "").substringAfterLast('/')
 }
 
-enum class Kind(val label: String) { SONG("שיר"), RINGTONE("רינגטון או התראה"), SHORT("קטע קצר"), LONG("מחרוזת, שיעור או הקלטה ארוכה") }
+enum class Kind(val label: String) {
+    SONG("שיר"), RINGTONE("רינגטון או התראה"), SHORT("קטע קצר"), LONG("מחרוזת או הקלטה ארוכה"),
+    LECTURE("שיעור או הרצאה"), RECORDING("הקלטה אישית")
+}
 
 enum class Signal(val label: String) {
     TAG_ARTIST("תגית זמר"), TAG_ALBUM_ARTIST("תגית זמר אלבום"), FILENAME("שם הקובץ"),
@@ -82,6 +85,8 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
      * כל מקרה מטופל לפי ההקשר, ולא לפי דוגמה.
      */
     private fun fixUnderscores(input: String): String {
+        // שם בלי רווחים בכלל עם כמה קווים תחתונים ("שמעון_לוי,_די_ג'יי_שיר"): הקו התחתון הוא רווח
+        if (!input.contains(' ') && input.count { it == '_' } >= 2) return input.replace('_', ' ')
         var s = input.replace(acronymQuote, "$1\"$2").replace(innerGeresh, "$1'$2")
         val sb = StringBuilder()
         var open = false
@@ -174,6 +179,7 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         s = fixUnderscores(s).replace(site, " ").replace(bullets, " - ")
         s = s.replace(Regex("""\s*\[[A-Za-z0-9_-]{11}\]"""), " ")          // מזהה יוטיוב
         s = s.replace(Regex("""\s*\((?:[2-9]|1\d)\)\s*$"""), " ")            // " (2)" אחרי העתקה
+        s = s.replace(Regex("""(?<=[\p{L}\p{N}])-\s+(?=[\p{L}\p{N}])|(?<=\s)-(?=[\p{L}\p{N}])"""), " - ")   // מקף צמוד לצד אחד: "פוליקר- שיר"
         s = s.replace(Regex("""\s*-{2,}\s*"""), " - ").replace(Regex("""(?:\s-)+\s"""), " - ")  // "--" ו"- -"
         repeat(2) { s = s.replace(junkParen, " ") }
         s = s.replace(leadingNumber, "")
@@ -249,6 +255,13 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         tagEvidence(t.tagArtist, Signal.TAG_ARTIST, 0.9)
         tagEvidence(t.tagAlbumArtist, Signal.TAG_ALBUM_ARTIST, 0.85)
 
+        // תיקייה בצורה "זמר - אלבום - שנה": הזמר המוכר מהתיקייה, והשאר הוא שם האלבום
+        var folderAlbum: String? = null
+        val fr = analyzer.analyze(cleanName(t.folderName))
+        if (fr.singers.isNotEmpty() && fr.source == NameSource.DB && !fr.hasNew && !fr.loose && fr.title.isNotBlank() && fr.title != cleanName(t.folderName)) {
+            evidence += Evidence(fr.singers, Signal.FOLDER, 0.7)
+            folderAlbum = fr.title
+        }
         // תיקייה
         val folderScan = db.scan(Text.fixMojibake(t.folderName), fuzzy = true)
         if (folderScan.hits.isNotEmpty() && folderScan.coverage >= 0.7) {
@@ -301,13 +314,18 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         if (title.isBlank()) title = t.stem
 
         val latinNames = if (singers.isEmpty()) Regex("""[A-Za-z][A-Za-z'.\-]*(?:\s+[A-Za-z][A-Za-z'.\-]*)+""").findAll(fn.aux.ifBlank { base0 } + " " + (ch?.latin ?: "")).map { it.value.trim() }.distinct().toList() else emptyList()
-        val album = t.tagAlbum?.let { Text.fixMojibake(it).trim() }?.takeUnless { isJunk(it) }
+        val album = t.tagAlbum?.let { Text.fixMojibake(it).trim() }?.takeUnless { isJunk(it) } ?: folderAlbum
         // סולנים לפני הרכבים (מקהלות, להקות), כדי שהתיקייה תיקרא על שם הזמר
         singers = singers.filterNot(::isEnsemble) + singers.filter(::isEnsemble)
         val newNames = singers.filter { db.lookup(it) == null || Text.key(it) in batchKeys }
         val hasNewName = newNames.isNotEmpty()
         if (hasNewName && !(override != null && override.isNotEmpty())) confidence = minOf(confidence, 0.7)
-        return ParsedTrack(t, singers, title.trim(), album, confidence, AudioKinds.classify(t.durationSec), reasons, unknownNew || hasNewName, conflict, newNames, latinNames)
+        val kind = when {
+            NonMusic.isRecording(t.stem) -> Kind.RECORDING
+            override.isNullOrEmpty() && singers.none { db.lookup(it) != null } && NonMusic.isLecture(t.path, t.stem, t.durationSec, t.tagArtist) -> Kind.LECTURE
+            else -> AudioKinds.classify(t.durationSec)
+        }
+        return ParsedTrack(t, singers, title.trim(), album, confidence, kind, reasons, unknownNew || hasNewName, conflict, newNames, latinNames)
     }
 
     /**

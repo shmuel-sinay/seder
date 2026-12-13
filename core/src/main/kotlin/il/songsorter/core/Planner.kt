@@ -7,7 +7,7 @@ enum class DuetPolicy(val label: String) {
     FOLDER("תיקיית דואטים"), PRIMARY_PLUS_PLAYLIST("זמר ראשון + רשימת השמעה לשני"), COPY_ALL("עותק לכל זמר")
 }
 enum class UnknownPolicy(val label: String) { LEAVE("להשאיר במקום"), MOVE_TO_FOLDER("לתיקיית 'לא מסודר'") }
-enum class Bucket(val label: String) { READY("מוכן"), REVIEW("לבדיקה"), UNKNOWN("לא ידוע"), DUPLICATE("כפילות") }
+enum class Bucket(val label: String) { READY("מוכן"), REVIEW("לבדיקה"), UNKNOWN("לא ידוע"), DUPLICATE("כפילות"), SKIPPED("לא שיר") }
 
 data class PlanSettings(
     val destRoot: String,
@@ -97,7 +97,12 @@ object Planner {
             var pendingLists: List<Pair<String, String>> = emptyList()
 
             val dup = dupInfo[t.path]
-            if (dup != null) {
+            if (p.kind == Kind.LECTURE || p.kind == Kind.RECORDING) {
+                // שיעורים והקלטות אישיות אינם שירים: נשארים במקום ולא נספרים כלא ידועים
+                bucket = Bucket.SKIPPED
+                approved = false
+                note = p.kind.label
+            } else if (dup != null) {
                 bucket = Bucket.DUPLICATE
                 val singerDir = Text.sanitizeFileName(p.singers.firstOrNull() ?: "ללא זמר")
                 target = unique("$root/${s.duplicatesFolder}/$singerDir/${t.fileName}", t.path)

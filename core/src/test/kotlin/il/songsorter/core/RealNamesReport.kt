@@ -9,7 +9,7 @@ import kotlin.test.Test
  */
 class RealNamesReport {
     @Test fun report() {
-        for ((input, output) in listOf("C:/sst_run1/jm_files.txt" to "C:/sst_run1/jm_report.txt", "C:/sst_run1/real_names.txt" to "C:/sst_run1/real_report.txt")) {
+        for ((input, output) in listOf("C:/sst_run1/jm_files.txt" to "C:/sst_run1/jm_report.txt", "C:/sst_run1/real_names.txt" to "C:/sst_run1/real_report.txt", "C:/sst_run1/real_all.txt" to "C:/sst_run1/real_all_report.txt")) {
             val f = File(input)
             if (!f.isFile) continue
             val parser = SongParser(TestData.db)

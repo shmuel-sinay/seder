@@ -323,7 +323,9 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         if (hasNewName && !(override != null && override.isNotEmpty())) confidence = minOf(confidence, 0.7)
         val kind = when {
             NonMusic.isRecording(t.stem) -> Kind.RECORDING
-            override.isNullOrEmpty() && singers.none { db.lookup(it) != null } && NonMusic.isLecture(t.path, t.stem, t.durationSec, t.tagArtist) -> Kind.LECTURE
+            override.isNullOrEmpty() && NonMusic.lectureScore(t.path, t.stem, t.durationSec, t.tagArtist).let { sc ->
+                sc >= 5 || (sc >= 3 && singers.none { db.lookup(it) != null })
+            } -> Kind.LECTURE
             else -> AudioKinds.classify(t.durationSec)
         }
         return ParsedTrack(t, singers, title.trim(), album, confidence, kind, reasons, unknownNew || hasNewName, conflict, newNames, latinNames)

@@ -176,6 +176,12 @@ class SongParserTest {
         assertEquals("שיר של דוד בן ארזה ועוד", SongParser.stripSingerFromTitle("שיר של דוד בן ארזה ועוד", d))
     }
 
+    @Test fun strongLectureSignalsBeatKnownLookingName() {
+        val p = SongParser(TestData.db).parse(TestData.track(
+            "זוהר, הרב אורי זצל/ענינים שונים, שיעור מיוחד מהרב אורי זהר-דבקות ושיויתי , כה' אייר, תשעב-1112170.mp3"))
+        assertEquals(Kind.LECTURE, p.kind)
+    }
+
     @Test fun durationKinds() {
         assertEquals(Kind.RINGTONE, AudioKinds.classify(20.0))
         assertEquals(Kind.SHORT, AudioKinds.classify(60.0))

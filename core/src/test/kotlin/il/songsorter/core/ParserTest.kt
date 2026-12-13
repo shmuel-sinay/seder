@@ -182,6 +182,15 @@ class SongParserTest {
         assertEquals(Kind.LECTURE, p.kind)
     }
 
+    @Test fun kolHalashonAndRabbiTitlesAreLectures() {
+        assertEquals(Kind.LECTURE, SongParser(TestData.db).parse(TestData.track("קול הלשון/דבקות בה.mp3")).kind)
+        // ברכת רב לבדה היא סימן חלש (+2); המילה "הרב" בשם הקובץ או בתיקייה היא סימן חזק (+3)
+        assertEquals(false, NonMusic.isLecture("פלוני זצ\"ל/נעימה.mp3", "נעימה", 200.0, null))
+        assertTrue(NonMusic.isLecture("פלוני/הרב פלוני - נעימה.mp3", "הרב פלוני - נעימה", 200.0, null))
+        assertTrue(NonMusic.isLecture("הרב פלוני/נעימה.mp3", "נעימה", 200.0, null))
+        assertEquals(false, NonMusic.isLecture("סוכות/שיר שמחה.mp3", "שיר שמחה", 200.0, null))
+    }
+
     @Test fun durationKinds() {
         assertEquals(Kind.RINGTONE, AudioKinds.classify(20.0))
         assertEquals(Kind.SHORT, AudioKinds.classify(60.0))

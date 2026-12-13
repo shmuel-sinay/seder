@@ -77,6 +77,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val overrides = HashMap<String, List<String>>()
     private val approvals = HashSet<String>()
     private val rejections = HashSet<String>()
+    private val titleOverrides = HashMap<String, String>()
     private var job: Job? = null
     private var player: MediaPlayer? = null
 
@@ -116,7 +117,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             busy = Busy.Scanning(0, 0)
             val ex = Exclusions(settings.excluded.toSet())
             tracks = Scanner.scan(settings.sources, ex) { d, t -> busy = Busy.Scanning(d, t) }
-            overrides.clear(); approvals.clear(); rejections.clear()
+            overrides.clear(); approvals.clear(); rejections.clear(); titleOverrides.clear()
             busy = Busy.Planning
             parsed = withContext(Dispatchers.Default) { SongParser(library.db).parseAll(tracks) }
             buildPlan()
@@ -172,9 +173,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         library.update(store); learned = store
         val p2 = SongParser(library.db)
-        parsed = parsed.map { if (it.track.path in set) p2.parse(it.track, canon) else it }
+        parsed = parsed.map { if (it.track.path in set) withTitle(p2.parse(it.track, canon)) else it }
         viewModelScope.launch { buildPlan() }
     }
+
+    private fun withTitle(p: ParsedTrack) = titleOverrides[p.track.path]?.let { p.copy(title = it) } ?: p
+
+    /** שם שיר שנערך ידנית. ריק = חוזרים לשם שהאפליקציה הבינה. */
+    fun setTitle(path: String, title: String) {
+        val t = title.trim()
+        if (t.isEmpty()) titleOverrides.remove(path) else titleOverrides[path] = t
+        parsed = parsed.map { p ->
+            if (p.track.path != path) p else withTitle(SongParser(library.db).parse(p.track, overrides[path]))
+        }
+        viewModelScope.launch { buildPlan() }
+    }
+
+    fun hasTitleOverride(path: String) = path in titleOverrides
 
     // ---------- ביצוע ושחזור ----------
 

@@ -20,8 +20,8 @@ android {
         applicationId = "il.songsorter"
         minSdk = 30
         targetSdk = 30
-        versionCode = 3
-        versionName = "1.1.1"
+        versionCode = 4
+        versionName = "1.1.2"
     }
 
     flavorDimensions += "net"

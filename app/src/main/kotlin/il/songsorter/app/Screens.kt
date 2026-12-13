@@ -37,6 +37,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog as FullDialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import il.songsorter.core.*
@@ -298,6 +300,7 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
     var query by remember { mutableStateOf("") }
     val selected = remember { mutableStateListOf<String>() }
     var editing by remember { mutableStateOf<List<PlanItem>?>(null) }
+    var detailPath by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
@@ -388,7 +391,7 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
                     PlanRow(
                         item, plan.settings.destRoot, selecting, item.source in selected, vm.playing == item.source,
                         onPlay = { vm.togglePlay(item.source) },
-                        onClick = { if (selecting) { if (item.source in selected) selected.remove(item.source) else selected.add(item.source) } else editing = listOf(item) },
+                        onClick = { if (selecting) { if (item.source in selected) selected.remove(item.source) else selected.add(item.source) } else detailPath = item.source },
                         onLong = { if (item.source !in selected) selected.add(item.source) },
                         onToggle = { vm.setApproved(item.source, it) },
                     )
@@ -403,6 +406,14 @@ private fun PreviewScreen(vm: AppViewModel, plan: Plan) {
             }
         }
         }
+    }
+    detailPath?.let { path ->
+        val live = plan.items.firstOrNull { it.source == path }
+        if (live == null) detailPath = null
+        else TrackDetail(
+            vm, live, plan.settings.destRoot, onClose = { detailPath = null },
+            onEditSinger = { editing = listOf(live) },
+        )
     }
     if (pickOut) FolderPicker(start = vm.settings.destRoot.ifEmpty { vm.roots.first() }, roots = vm.roots, onDismiss = { pickOut = false }, onPick = { d -> vm.update { it.copy(destRoot = d) }; pickOut = false })
     editing?.let { items ->
@@ -666,7 +677,11 @@ private fun MoreScreen(vm: AppViewModel) {
 @Composable
 private fun FolderPicker(start: String, roots: List<String>, files: Boolean = false, onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var dir by remember { mutableStateOf(File(start).let { if (it.isDirectory) it else File(roots.first()) }) }
-    val children = remember(dir) {
+    var creating by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var createError by remember { mutableStateOf<String?>(null) }
+    var refresh by remember { mutableStateOf(0) }
+    val children = remember(dir, refresh) {
         (dir.listFiles() ?: emptyArray()).filter { (it.isDirectory && !it.name.startsWith(".")) || (files && it.isFile && it.extension.equals("json", true)) }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
     }
@@ -688,6 +703,139 @@ private fun FolderPicker(start: String, roots: List<String>, files: Boolean = fa
             }
         },
         confirmButton = { if (!files) Button(onClick = { onPick(dir.path.replace('\\', '/')) }) { Text("בחר תיקייה זו") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("ביטול") } },
+        dismissButton = {
+            Row {
+                if (!files) TextButton(onClick = { creating = true; newName = ""; createError = null }) { Icon(Icons.Default.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("תיקייה חדשה") }
+                TextButton(onClick = onDismiss) { Text("ביטול") }
+            }
+        },
     )
+    if (creating) {
+        AlertDialog(
+            onDismissRequest = { creating = false }, shape = MaterialTheme.shapes.large, title = { Text("תיקייה חדשה") },
+            text = {
+                Column {
+                    Text(iso(dir.path), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(newName, { newName = it; createError = null }, label = { Text("שם התיקייה") }, singleLine = true, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+                    if (createError != null) Text(createError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                Button(enabled = newName.isNotBlank(), onClick = {
+                    val clean = Text.sanitizeFileName(newName.trim())
+                    val f = File(dir, clean)
+                    when {
+                        f.exists() && f.isDirectory -> { dir = f; creating = false }
+                        f.exists() -> createError = "כבר קיים קובץ בשם הזה"
+                        f.mkdirs() -> { dir = f; refresh++; creating = false }
+                        else -> createError = "לא ניתן ליצור את התיקייה"
+                    }
+                }) { Text("צור ופתח") }
+            },
+            dismissButton = { TextButton(onClick = { creating = false }) { Text("ביטול") } },
+        )
+    }
+}
+
+
+// ------------------------------------------------------------------ דף פרטים לקובץ
+
+private fun fmtSize(b: Long) = if (b >= 1_048_576) "%.1f MB".format(b / 1_048_576.0) else "%d KB".format(b / 1024)
+private fun fmtDur(sec: Double?) = sec?.let { "%d:%02d".format(it.toInt() / 60, it.toInt() % 60) } ?: "לא ידוע"
+
+@Composable
+private fun TrackDetail(vm: AppViewModel, item: PlanItem, destRoot: String, onClose: () -> Unit, onEditSinger: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val p = item.parsed
+    val t = p.track
+    var editTitle by remember { mutableStateOf(false) }
+    val movable = item.targetPath != null && !item.inPlace
+    val color = bucketColor(item.bucket)
+
+    FullDialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = true)) {
+        Surface(Modifier.fillMaxSize(), color = c.background) {
+            Column(Modifier.fillMaxSize()) {
+                Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "חזרה") }
+                    Text("פרטי הקובץ", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = { vm.togglePlay(t.path) }) { Icon(if (vm.playing == t.path) Icons.Default.Pause else Icons.Default.PlayArrow, "נגן") }
+                }
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                    // סטטוס
+                    Panel {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(color))
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(item.bucket.label + " · ודאות ${(p.confidence * 100).toInt()}%", style = MaterialTheme.typography.titleSmall, color = color)
+                                Text(if (item.bucket == Bucket.READY) "זוהה בביטחון. אפשר לשנות ידנית." else "לא אומת: בדוק ואשר, או תקן.", style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
+                            }
+                            if (movable) Switch(checked = item.approved, onCheckedChange = { vm.setApproved(item.source, it) })
+                        }
+                    }
+
+                    Label("מה האפליקציה הבינה")
+                    Panel {
+                        DetailRow("זמר/ים", if (p.singers.isEmpty()) "לא מזוהה" else p.singers.joinToString(" ו"), onEdit = onEditSinger, note = if (p.newNames.isNotEmpty()) "לא במאגר: ${p.newNames.joinToString(", ")}" else null)
+                        Divider()
+                        DetailRow("שם השיר", p.title, onEdit = { editTitle = true }, note = if (vm.hasTitleOverride(t.path)) "נערך ידנית" else null)
+                        if (p.album != null) { Divider(); DetailRow("אלבום", p.album!!) }
+                        Divider()
+                        DetailRow("סוג", p.kind.label)
+                        if (p.conflict) { Divider(); DetailRow("סתירה", "תגית ושם הקובץ מצביעים על זמרים שונים") }
+                    }
+
+                    Label("למה (ראיות)")
+                    Panel {
+                        if (p.reasons.isEmpty()) Text("לא נמצאה ראיה לזמר.", Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+                        p.reasons.forEachIndexed { i, r -> if (i > 0) Divider(); Text(iso(r), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium) }
+                    }
+
+                    Label("מה כתוב בקובץ")
+                    Panel {
+                        DetailRow("שם קובץ", iso(t.fileName))
+                        Divider(); DetailRow("תיקייה", iso(t.folderPath))
+                        Divider(); DetailRow("תגית שם שיר", t.tagTitle ?: "אין")
+                        Divider(); DetailRow("תגית זמר", t.tagArtist ?: "אין")
+                        if (t.tagAlbumArtist != null) { Divider(); DetailRow("תגית זמר אלבום", t.tagAlbumArtist!!) }
+                        Divider(); DetailRow("תגית אלבום", t.tagAlbum ?: "אין")
+                        if (t.tagTrack != null) { Divider(); DetailRow("מספר רצועה", t.tagTrack.toString()) }
+                        Divider(); DetailRow("משך", fmtDur(t.durationSec))
+                        Divider(); DetailRow("איכות", listOfNotNull(t.extension.uppercase().ifEmpty { null }, t.bitrateKbps?.let { "$it kbps" }, fmtSize(t.sizeBytes)).joinToString(" · "))
+                        if (t.youtubeId != null) { Divider(); DetailRow("מזהה יוטיוב", t.youtubeId!!) }
+                    }
+
+                    Label("לאן יועבר")
+                    Panel {
+                        val target = item.targetPath
+                        DetailRow("יעד", if (target == null) "יישאר במקום" else iso(target.removePrefix(destRoot.trimEnd('/') + "/")))
+                        item.extraCopies.forEach { Divider(); DetailRow("עותק נוסף", iso(it.removePrefix(destRoot.trimEnd('/') + "/"))) }
+                        val itemNote = item.note
+                        if (itemNote != null) { Divider(); DetailRow("הערה", itemNote) }
+                    }
+                }
+            }
+        }
+    }
+    if (editTitle) {
+        var text by remember { mutableStateOf(p.title) }
+        AlertDialog(
+            onDismissRequest = { editTitle = false }, shape = MaterialTheme.shapes.large, title = { Text("עריכת שם השיר") },
+            text = { OutlinedTextField(text, { text = it }, singleLine = false, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { Button(onClick = { vm.setTitle(t.path, text); editTitle = false }) { Text("שמור") } },
+            dismissButton = { TextButton(onClick = { vm.setTitle(t.path, ""); editTitle = false }) { Text("חזרה לשם המקורי") } },
+        )
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String, onEdit: (() -> Unit)? = null, note: String? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(iso(value), style = MaterialTheme.typography.bodyMedium)
+            if (note != null) Text(iso(note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+        }
+        if (onEdit != null) TextButton(onClick = onEdit) { Icon(Icons.Default.Edit, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("עריכה") }
+    }
 }

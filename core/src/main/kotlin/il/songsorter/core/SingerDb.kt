@@ -69,6 +69,22 @@ class SingerDb {
         }
     }
 
+    /**
+     * רשומה לא מאומתת אחת (למשל מחבילת הקהילה). לא נוגעת בשום דבר מאומת: כינוי שכבר קיים לא משתנה,
+     * וכינוי לזמר מאומת קיים נדחה (הוא היה מקבל ודאות גבוהה בלי בדיקה). מותר כינוי לזמר שגם הוא "לבדיקה".
+     * מחזיר true אם נוסף.
+     */
+    fun addReviewEntry(alias: String, canonical: String): Boolean {
+        if (Text.key(alias).isEmpty() || canonical.isBlank()) return false
+        if (lookup(alias) != null) return false
+        val existing = lookup(canonical)
+        if (existing != null && existing !in reviewOnly) return false
+        val target = existing ?: canonical.trim()
+        addAlias(alias, target)
+        reviewOnly.add(target)
+        return true
+    }
+
     fun addAlias(alias: String, canonical: String) {
         val a = Text.key(alias)
         val c = canonical.trim()

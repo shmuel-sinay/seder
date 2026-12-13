@@ -188,6 +188,8 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         return s
     }
 
+    private val dedication = Regex("""\s*[(\[]\s*(?:לזכר|לעילוי|לרפואת|לע["״']נ|לע״נ)[^)\]]*[)\]]""")
+
     private fun isJunk(v: String?) = v == null || Text.key(v) in junkValues || Text.key(v).matches(Regex("""(track|audio|רצועה)? ?\d*"""))
 
     fun parse(t: TrackInfo, override: List<String>? = null, contextSingers: List<String>? = null, acousticSingers: List<String>? = null): ParsedTrack {
@@ -197,7 +199,10 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         // שם קובץ
         val base0 = cleanName(t.stem)
         val ch = channelOf(t, base0)
-        val base = ch?.rest?.takeIf { it.isNotBlank() } ?: base0
+        val baseWithDedication = ch?.rest?.takeIf { it.isNotBlank() } ?: base0
+        // הקדשה בסוגריים ("לזכר הרב פלוני") אינה זמר: מוסרת מהניתוח וחוזרת לכותרת
+        val dedications = dedication.findAll(baseWithDedication).map { it.value.trim() }.toList()
+        val base = if (dedications.isEmpty()) baseWithDedication else baseWithDedication.replace(dedication, " ").replace(Regex("""\s+"""), " ").trim().ifBlank { baseWithDedication }
         val fn = analyzer.analyze(base)
         var channelTitle: String? = null
         when {
@@ -311,6 +316,7 @@ class SongParser(private val db: SingerDb, batchNames: Set<String> = emptySet())
         // כותרת: תגית אם קיימת, אחרת מהשם. בלי השם של הזמר עצמו.
         var title = titleFromTag ?: channelTitle ?: fn.title
         title = title.ifBlank { fn.title }.ifBlank { base }.ifBlank { t.stem }
+        if (dedications.isNotEmpty() && dedications.none { title.contains(it) }) title = (title + " " + dedications.joinToString(" ")).trim()
         if (title.isBlank()) title = t.stem
         title = stripSingerFromTitle(title, singers)
 

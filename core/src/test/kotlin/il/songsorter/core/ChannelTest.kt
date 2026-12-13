@@ -160,4 +160,19 @@ class ChannelTest {
         val res = parser.parseAll(tracks)
         assertEquals(listOf("אהוד בנאי"), res[2].singers, res[2].toString())
     }
+
+    @Test fun singerWithManySongsGetsAlbumFoldersAndASinglesFolder() {
+        val tracks = (1..8).map { i ->
+            TestData.track("/m/ביני לנדאו - שיר $i.mp3", size = 1_000_000L + i, album = if (i <= 3) "אלבום א" else null)
+        }
+        val plan = Planner.plan(parser.parseAll(tracks), PlanSettings(destRoot = "/sd/Music", alpha = AlphaMode.NEVER))
+        val dirs = plan.items.map { it.targetPath!!.substringBeforeLast('/').removePrefix("/sd/Music/ביני לנדאו/") }.toSet()
+        assertEquals(setOf("אלבום א", "סינגלים"), dirs)
+    }
+
+    @Test fun fewSongsStayInOneSingerFolder() {
+        val tracks = (1..3).map { i -> TestData.track("/m/ביני לנדאו - שיר $i.mp3", size = 2_000_000L + i, album = "אלבום א") }
+        val plan = Planner.plan(parser.parseAll(tracks), PlanSettings(destRoot = "/sd/Music", alpha = AlphaMode.NEVER, albums = AlbumMode.TAGGED, minAlbumTracks = 99))
+        assertTrue(plan.items.all { it.targetPath!!.substringBeforeLast('/') == "/sd/Music/ביני לנדאו/אלבום א" } || plan.items.all { it.targetPath!!.substringBeforeLast('/') == "/sd/Music/ביני לנדאו" })
+    }
 }

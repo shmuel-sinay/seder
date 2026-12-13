@@ -22,6 +22,10 @@ data class PlanSettings(
     val autoThreshold: Double = 0.8,
     val reviewThreshold: Double = 0.5,
     val minAlbumTracks: Int = 4,
+    /** לזמר עם הרבה שירים (ולפחות שניים עם תגית אלבום): תיקיית אלבום לכל שיר, ו"סינגלים" למי שבלי אלבום. רעיון שנלקח מ-figchevron/SongSorter. */
+    val smartAlbumSplit: Boolean = true,
+    val smartAlbumMinSongs: Int = 8,
+    val singlesFolder: String = "סינגלים",
     val duetsFolder: String = "דואטים",
     val groupFolder: String = "אוספים ומשתתפים רבים",
     val duplicatesFolder: String = "כפילויות לבדיקה",
@@ -161,7 +165,7 @@ object Planner {
 
     /** מחזיר (נתיב ראשי, עותקים נוספים, רשימת השמעה לזמר שני). */
     private fun buildTargets(p: ParsedTrack, album: String?, s: PlanSettings, root: String, c: Ctx): Triple<String, List<String>, List<String>> {
-        val inAlbum = album != null
+        val inAlbum = album != null && album != s.singlesFolder
         val name = fileName(p, s, inAlbum)
         val albumDir = album?.let { "/" + clean(it) } ?: ""
         // מקהלות והרכבים הם קרדיט בלבד: הם לא קובעים תיקייה ולא הופכים שיר לדואט
@@ -191,6 +195,14 @@ object Planner {
     private fun albumGroups(parsed: List<ParsedTrack>, s: PlanSettings): Map<String, String> {
         if (s.albums == AlbumMode.NONE) return emptyMap()
         val out = HashMap<String, String>()
+        if (s.smartAlbumSplit) {
+            val bySinger = parsed.filter { it.singers.isNotEmpty() && it.confidence >= s.reviewThreshold && it.kind == Kind.SONG }
+                .groupBy { it.singers.first() }
+            for ((_, songs) in bySinger) {
+                if (songs.size < s.smartAlbumMinSongs || songs.count { it.album != null } < 2) continue
+                songs.forEach { out[it.track.path] = it.album ?: s.singlesFolder }
+            }
+        }
         val byAlbum = parsed.filter { it.album != null && it.singers.isNotEmpty() }.groupBy { it.track.folderPath to Text.key(it.album!!) }
         for ((_, members) in byAlbum) {
             val needed = if (s.albums == AlbumMode.KEEP_FOLDERS) s.minAlbumTracks else 1
@@ -198,7 +210,7 @@ object Planner {
             // אלבום נחשב רק אם רוב הקבצים בו לאותו זמר
             val top = members.groupingBy { it.singers.firstOrNull() }.eachCount().maxByOrNull { it.value }!!
             if (top.value.toDouble() / members.size < 0.6) continue
-            members.forEach { out[it.track.path] = it.album!! }
+            members.forEach { out.putIfAbsent(it.track.path, it.album!!) }
         }
         return out
     }

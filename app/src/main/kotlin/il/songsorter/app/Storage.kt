@@ -213,3 +213,36 @@ class SnapshotStore(ctx: Context) {
 
     @Synchronized fun clear() { file.delete() }
 }
+
+/** זוגות שסומנו "אינם כפולים" (נשמרים בין סריקות). */
+class NotDuplicateStore(ctx: Context) {
+    private val file = File(ctx.filesDir, "not_duplicates.json")
+    var keys: Set<String> = if (file.isFile) il.songsorter.core.NotDuplicates.fromJson(file.readText()) else emptySet()
+        private set
+
+    @Synchronized fun add(key: String) { keys = keys + key; file.writeText(il.songsorter.core.NotDuplicates.toJson(keys)) }
+}
+
+/** מטמון ניתוח השמע בקובץ פרטי, נטען בפעם הראשונה שצריך אותו. */
+class AcousticStore(ctx: Context) {
+    private val file = File(ctx.filesDir, "acoustic_cache.json")
+    val cache: il.songsorter.core.AcousticCache by lazy {
+        if (file.isFile) il.songsorter.core.AcousticCache.fromJson(file.readText()) else il.songsorter.core.AcousticCache()
+    }
+
+    /** קורא מהמטמון, ואם אין, מפענח פעם אחת ושומר גם חתימה וגם קצב. */
+    fun entry(path: String): il.songsorter.core.AcousticEntry {
+        val f = File(path)
+        val key = il.songsorter.core.AcousticCache.key(path, f.length(), f.lastModified())
+        cache.get(key)?.let { return it }
+        val e = MoodAnalyzer.analyzeAll(path)
+        cache.put(key, e)
+        return e
+    }
+
+    @Synchronized fun save() {
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(cache.toJson())
+        if (!tmp.renameTo(file)) { file.delete(); tmp.renameTo(file) }
+    }
+}

@@ -88,6 +88,7 @@
 ## 8. מלכודות שכבר נתקלנו בהן
 - **Git Bash על Windows:** `MSYS_NO_PATHCONV=1` לפקודות adb; קבצי exe של Windows צריכים נתיב Windows מלא. נתיב תיקיית הסשן ב-bash שונה מנתיב "האמיתי" (`C:/Users/user1/AppData/Local/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/...`). `adb install` מנתיב בתוך תיקיית הסשן נכשל: להעתיק קודם ל-`C:/sst_run1`.
 - **heredoc ו-Python:** כתיבת קוד Kotlin עם `\n` דרך סקריפט Python הופכת ל-שבירת שורה אמיתית. להשתמש בכלי Edit/Write ולא ב-heredoc לקוד עם בריחות או עברית ארוכה.
+- **בדיקות ליבה בלינוקס:** בדיקות עם שמות קבצים בעברית (`ConsolidateTest`) נכשלות בלי מקומיות UTF-8. להריץ עם `LC_ALL=C.UTF-8`.
 - **`node --test test/`** לא עובד בגרסה הזו: `node --test "test/*.test.js"`.
 - **appId:** גרסת debug היא `il.songsorter.dev`, ו-release היא `il.songsorter`. `install -r` של debug לא מעדכן את `il.songsorter`. הרשאת קבצים באמולטור: `adb shell appops set il.songsorter.dev MANAGE_EXTERNAL_STORAGE allow`.
 - **מסך 640×960:** מקלדת פתוחה חותכת דיאלוגים. כל דיאלוג עם שדה טקסט חייב להיות שמיש בלי לראות את כל התוכן (תוקן בבורר הזמר: מקש "סיום" מוסיף שם).

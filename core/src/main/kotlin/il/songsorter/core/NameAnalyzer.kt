@@ -25,7 +25,7 @@ data class NameResult(
  */
 class NameAnalyzer(private val db: SingerDb) {
     private val partSplit = Regex("""\s+[-–—]\s+|\s*\|\s*|\s+[∙•·‧]\s+""")
-    private val listSep = Regex("""\s*(?:[,،&+]|\s[xX]\s|\b(?:ft|feat|featuring|with|vs)\.?\s|\s+עם\s|\s+מארח(?:ים)?(?:\s+את)?\s|\s+בביצוע\s)\s*""", RegexOption.IGNORE_CASE)
+    private val listSep = Regex("""\s*(?:[,،&+]|\s[xX]\s|\b(?:ft|feat|featuring|with|vs)\.?\s|\s+עם\s|\s+מארח(?:ים)?(?:\s+את)?\s|\s+בביצוע\s|\s+בהשתתפות\s|\s+בליווי\s)\s*""", RegexOption.IGNORE_CASE)
     private val punctuation = Regex("""[-–—_.,;:|/()\[\]]""")
     private val nickname = Regex("""(\S+)\s*\(([^)\s]+)\)\s+(\S+)""")
     private val latinRun = Regex("""(?:[A-Za-z][A-Za-z'’.\-]*\s*)+""")

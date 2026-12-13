@@ -60,10 +60,10 @@ object Planner {
      * בונה תכנית סידור. פונקציה טהורה: אותו קלט נותן אותה תכנית, כך שאפשר להפעיל אותה מחדש אחרי כל תיקון ידני.
      * approvals/rejections: נתיבי מקור שהמשתמש אישר או דחה ידנית.
      */
-    fun plan(parsed: List<ParsedTrack>, s: PlanSettings, approvals: Set<String> = emptySet(), rejections: Set<String> = emptySet()): Plan {
+    fun plan(parsed: List<ParsedTrack>, s: PlanSettings, approvals: Set<String> = emptySet(), rejections: Set<String> = emptySet(), notDuplicates: Set<String> = emptySet()): Plan {
         val root = s.destRoot.trimEnd('/')
         val dupInfo = HashMap<String, DupGroup>()
-        for (g in Deduper.find(parsed)) for (d in g.dupes) dupInfo[d.track.path] = g
+        for (g in Deduper.find(parsed, notDuplicates)) for (d in g.dupes) dupInfo[d.track.path] = g
 
         val albumOf = albumGroups(parsed, s)
         // תדירות כל זמר באצווה: בשיר עם כמה זמרים, התיקייה היא של מי שמופיע הכי הרבה (עקבי בין כל השירים של אותה שלישייה)

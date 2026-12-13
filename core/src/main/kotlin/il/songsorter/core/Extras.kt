@@ -15,6 +15,9 @@ object NoiseRules {
         "studio version", "radio edit", "extended", "clean", "hd", "hq", "24bit", "16bit", "320kbps", "256kbps", "192kbps",
         "128kbps", "320", "vbr", "cbr", "mp3", "wav", "flac", "m4a", "aac", "ogg", "opus", "wma", "youtube", "yt", "audio",
         "new", "copy", "toker.fm", "toker", "kikar", "geula", "hidabroot", "telegram", "whatsapp",
+        // שמות ערוצים ואתרים (מהרשימה של figchevron/SongSorter). בלי מילים שיכולות להיות שם שיר, כמו "חתונה" או "גאולה".
+        "קול חי", "קול חי מיוזיק", "קול ברמה", "קול פליי", "כיכר השבת", "בחדרי חרדים", "הידברות", "טוקר", "ערוץ 7",
+        "jdn", "jmusic", "jewishmusic", "mostlymusic", "kolchai", "kolplay", "kolbarama", "bhol", "geula.fm", "club mix", "dj mix",
     ).map(Text::key).toSet()
 
     private val group = Regex("""[(\[{]([^)\]}]*)[)\]}]""")

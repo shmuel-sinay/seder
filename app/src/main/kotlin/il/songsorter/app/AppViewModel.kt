@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import il.songsorter.core.Acoustic
+import il.songsorter.core.AudioFeatures
 import il.songsorter.core.ApplyResult
 import il.songsorter.core.Bpm
 import il.songsorter.core.Bucket
@@ -29,9 +30,15 @@ import il.songsorter.core.ScanSnapshot
 import il.songsorter.core.SongParser
 import il.songsorter.core.Tagging
 import il.songsorter.core.TrackInfo
+import il.songsorter.core.Consolidator
+import il.songsorter.core.Deduper
+import il.songsorter.core.NotDuplicates
+import il.songsorter.core.WriteProbe
 import il.songsorter.core.spaceNeededByVolume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -50,6 +57,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
     private val journals = JournalStore(app)
     private val snapshots = SnapshotStore(app)
+    private val notDuplicates = NotDuplicateStore(app)
+    private val acoustic = AcousticStore(app)
     val library = Library(app, prefs.load().useCommunity)
 
     var settings by mutableStateOf(prefs.load())
@@ -86,6 +95,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val titleOverrides = HashMap<String, String>()
     private var job: Job? = null
     private var player: MediaPlayer? = null
+    /** בקשת עצירה באמצע סידור: הקובץ הנוכחי מסתיים, והשאר לא מתחיל. */
+    @Volatile private var stopRequested = false
+    var stopping by mutableStateOf(false)
+        private set
+    /** האם לפעולה הנוכחית יש כפתור "עצור" (שחזור וניקוי קצרים ורצים עד הסוף). */
+    var stoppable by mutableStateOf(false)
+        private set
+
+    /** כפתור "עצור". בסידור: עצירה בטוחה בין קבצים (מה שבוצע נשאר ביומן וניתן לביטול). בסריקה וניתוח: ביטול. */
+    fun requestStop() {
+        if (!stoppable) return
+        when (busy) {
+            is Busy.Applying -> { stopRequested = true; stopping = true }
+            is Busy.Scanning, is Busy.Analyzing -> job?.cancel()
+            else -> {}
+        }
+    }
+
+    /** מריץ עבודה ארוכה עם שירות רקע, ומחזיר את המסך למצב רגיל גם אם בוטלה. */
+    private var workSeq = 0
+
+    private fun work(text: String, block: suspend () -> Unit): Job {
+        // אם עבודה חדשה התחילה מתוך הקודמת (סידור אוטומטי אחרי סריקה), רק האחרונה מנקה בסוף
+        val token = ++workSeq
+        return viewModelScope.launch {
+            WorkService.start(getApplication(), text)
+            stoppable = true
+            try { block() } catch (e: CancellationException) { message = "הפעולה הופסקה" } finally {
+                if (token == workSeq) {
+                    WorkService.stop(getApplication())
+                    stopRequested = false; stopping = false; stoppable = false
+                    busy = Busy.None
+                }
+            }
+        }
+    }
 
     init {
         if (settings.sources.isEmpty() && roots.isNotEmpty()) update { it.copy(sources = listOf(roots.first() + "/Music"), destRoot = roots.first() + "/Music") }
@@ -136,7 +181,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun scan() {
         if (busy != Busy.None) return
         stopPlayback()
-        job = viewModelScope.launch {
+        job = work("סורק קבצים") {
             lastResult = null
             busy = Busy.Scanning(0, 0)
             val ex = Exclusions(settings.excluded.toSet())
@@ -147,12 +192,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             buildPlan()
             busy = Busy.None
             if (tracks.isEmpty()) message = "לא נמצאו קבצי שמע בתיקיות שנבחרו"
-            else if (settings.autoMode) apply()
+            else if (settings.autoMode) viewModelScope.launch { apply() }
         }
     }
 
     private suspend fun buildPlan() {
-        plan = withContext(Dispatchers.Default) { Planner.plan(parsed, settings.toPlanSettings(), approvals, rejections) }
+        plan = withContext(Dispatchers.Default) { Planner.plan(parsed, settings.toPlanSettings(), approvals, rejections, notDuplicates.keys) }
         if (parsed.isNotEmpty()) {
             val snap = ScanSnapshot(System.currentTimeMillis(), settings.sources, tracks, HashMap(overrides), approvals.toSet(), rejections.toSet(), HashMap(titleOverrides))
             withContext(Dispatchers.IO) { runCatching { snapshots.save(snap) } }
@@ -225,7 +270,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val p = plan ?: return
         if (busy != Busy.None || p.toMove.isEmpty() && p.playlists.isEmpty()) return
         stopPlayback()
-        job = viewModelScope.launch {
+        if (!WriteProbe.canWrite(p.settings.destRoot)) { message = "אין הרשאת כתיבה לתיקיית היעד. אפשר לבחור תיקייה אחרת."; return }
+        stopRequested = false
+        job = work("מסדר שירים") {
             busy = Busy.Applying(0, p.toMove.size)
             val id = "run-" + System.currentTimeMillis()
             val result = withContext(Dispatchers.IO) {
@@ -235,6 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     onProgress = { d, t -> busy = Busy.Applying(d, t) },
                     tagger = if (settings.writeTags) Tagging::edit else null,
                     tagBackupDir = journals.tagBackupDir,
+                    shouldStop = { stopRequested },
                 )
                 rescan(r.journal.ops.flatMap { listOfNotNull(it.path, it.to) })
                 r
@@ -245,6 +293,43 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             lastResult = result
             plan = null; parsed = emptyList(); tracks = emptyList()
             snapshots.clear()
+            if (result.stopped) message = "הסידור נעצר. ${result.moved} קבצים כבר הועברו, ואפשר לבטל אותם בלשונית שחזור."
+            busy = Busy.None
+        }
+    }
+
+    // ---------- כפילויות ----------
+
+    /** המשתמש קבע שקובץ שסומן "כפילות" אינו כפול: נשמר לסריקות הבאות, והתכנית נבנית מחדש. */
+    fun markNotDuplicate(path: String) {
+        val g = Deduper.find(parsed, notDuplicates.keys).firstOrNull { gr -> gr.dupes.any { it.track.path == path } } ?: return
+        val me = g.dupes.first { it.track.path == path }
+        notDuplicates.add(NotDuplicates.pairKey(g.keeper.track, me.track))
+        rejections.remove(path)
+        viewModelScope.launch { buildPlan() }
+        message = "סומן: אינם כפולים. הסימון יישמר גם בסריקות הבאות."
+    }
+
+    // ---------- איחוד תיקיות זמר ----------
+
+    /** מאחד תיקיות של אותו זמר בכתיבים שונים בתיקיית היעד. נרשם ביומן וניתן לביטול. */
+    fun consolidateSingerFolders() {
+        if (busy != Busy.None) return
+        val root = settings.destRoot
+        if (root.isBlank()) { message = "קודם לבחור תיקיית יעד"; return }
+        stopRequested = false
+        job = work("מאחד תיקיות זמר") {
+            busy = Busy.Applying(0, 0)
+            val id = "merge-" + System.currentTimeMillis()
+            val n = withContext(Dispatchers.IO) {
+                val fs = JvmFileOps()
+                val moves = Consolidator.plan(root, fs, library.db)
+                val j = Executor(fs).moveAll(moves, journalId = id, onOp = { journals.append(id, it) }, shouldStop = { stopRequested })
+                rescan(j.ops.flatMap { listOfNotNull(it.path, it.to) })
+                j.ops.count { it.type == il.songsorter.core.OpType.MOVE }
+            }
+            history = journals.list()
+            message = if (n == 0) "לא נמצאו תיקיות זמר כפולות" else "הועברו $n קבצים לתיקיית הזמר הנכונה. אפשר לבטל בלשונית שחזור."
             busy = Busy.None
         }
     }
@@ -324,15 +409,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun analyzeMoods() {
         val src = parsed.filter { it.singers.isNotEmpty() }.map { it.track }
         if (src.isEmpty() || busy != Busy.None) { message = "קודם לסרוק קבצים"; return }
-        job = viewModelScope.launch {
+        job = work("מנתח קצב") {
             val dest = settings.destRoot.trimEnd('/') + "/רשימות השמעה"
             val lists = withContext(Dispatchers.Default) {
                 val m = HashMap<Mood, MutableList<String>>()
-                src.forEachIndexed { i, t ->
-                    busy = Busy.Analyzing("מנתח קצב", i, src.size)
-                    val mood = MoodAnalyzer.analyze(t.path)?.let { Bpm.mood(it) }
-                    if (mood != null) m.getOrPut(mood) { ArrayList() }.add(t.path)
-                }
+                try {
+                    src.forEachIndexed { i, t ->
+                        ensureActive()
+                        busy = Busy.Analyzing("מנתח קצב", i, src.size)
+                        val e = acoustic.entry(t.path)
+                        val mood = if (e.failed) null else Bpm.mood(AudioFeatures(e.bpm, e.energy ?: 0.0))
+                        if (mood != null) m.getOrPut(mood) { ArrayList() }.add(t.path)
+                    }
+                } finally { runCatching { acoustic.save() } }
                 m
             }
             withContext(Dispatchers.IO) {
@@ -350,19 +439,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val unknown = parsed.filter { it.singers.isEmpty() && it.track.durationSec != null }
         val known = parsed.filter { it.singers.isNotEmpty() && it.confidence >= 0.8 && it.track.durationSec != null }
         if (unknown.isEmpty()) { message = "אין קבצים לא מזוהים"; return }
-        job = viewModelScope.launch {
+        job = work("משווה אקוסטית") {
             val found = HashMap<String, List<String>>()
+            // חתימות נשמרות במטמון על הדיסק: בסריקה הבאה לא מפענחים שוב
+            fun sig(path: String): FloatArray? = acoustic.entry(path).signature?.toFloatArray()
             withContext(Dispatchers.Default) {
-                val sigCache = HashMap<String, FloatArray?>()
-                unknown.forEachIndexed { i, u ->
-                    busy = Busy.Analyzing("משווה אקוסטית", i, unknown.size)
-                    val d = u.track.durationSec!!
-                    val near = known.filter { kotlin.math.abs(it.track.durationSec!! - d) <= 3.5 }.take(12)
-                    if (near.isEmpty()) return@forEachIndexed
-                    val us = MoodAnalyzer.signature(u.track.path) ?: return@forEachIndexed
-                    val cands = near.mapNotNull { k -> sigCache.getOrPut(k.track.path) { MoodAnalyzer.signature(k.track.path) }?.let { k to it } }
-                    Acoustic.best(u, us, cands)?.let { found[u.track.path] = it.known.singers }
-                }
+                try {
+                    unknown.forEachIndexed { i, u ->
+                        ensureActive()
+                        busy = Busy.Analyzing("משווה אקוסטית", i, unknown.size)
+                        val d = u.track.durationSec!!
+                        val near = known.filter { kotlin.math.abs(it.track.durationSec!! - d) <= 3.5 }.take(12)
+                        if (near.isEmpty()) return@forEachIndexed
+                        val us = sig(u.track.path) ?: return@forEachIndexed
+                        val cands = near.mapNotNull { k -> sig(k.track.path)?.let { k to it } }
+                        Acoustic.best(u, us, cands)?.let { found[u.track.path] = it.known.singers }
+                    }
+                } finally { runCatching { acoustic.save() } }
             }
             val parser = SongParser(library.db)
             parsed = parsed.map { p -> found[p.track.path]?.let { parser.parse(p.track, acousticSingers = it) } ?: p }

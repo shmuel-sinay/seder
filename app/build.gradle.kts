@@ -20,8 +20,8 @@ android {
         applicationId = "il.songsorter"
         minSdk = 30
         targetSdk = 30
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 5
+        versionName = "1.1.3"
     }
 
     // כתובת שרת הקהילה: -PcommunityUrl=https://... בזמן הבנייה. ריקה = אין הצעת שיתוף בסוף סידור.

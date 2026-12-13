@@ -16,8 +16,13 @@ function open(path = ':memory:') {
     first_seen TEXT NOT NULL,
     last_seen TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
+    sources TEXT NOT NULL DEFAULT 'unknown',
     UNIQUE(kind, text, singer)
   )`);
+  // מסד שנוצר לפני תמיכה במקורות (שרת משותף לכמה אפליקציות)
+  if (!db.prepare('PRAGMA table_info(items)').all().some((c) => c.name === 'sources')) {
+    db.exec("ALTER TABLE items ADD COLUMN sources TEXT NOT NULL DEFAULT 'unknown'");
+  }
   return db;
 }
 
@@ -34,6 +39,12 @@ function clean(v) {
 function validate(pack) {
   if (!pack || typeof pack !== 'object') return { error: 'bad body' };
   if (pack.schema !== 1) return { error: 'unsupported schema' };
+  // מקור: שם האפליקציה השולחת. אופציונלי; אותיות לועזיות קטנות, ספרות, מקף וקו תחתון, עד 30 תווים
+  let source = 'unknown';
+  if (pack.source !== undefined) {
+    if (typeof pack.source !== 'string' || !/^[a-z0-9_-]{1,30}$/.test(pack.source)) return { error: 'bad source' };
+    source = pack.source;
+  }
   const out = [];
   const lists = [pack.newSingers, pack.aliases, pack.corrections];
   for (const l of lists) if (l !== undefined && !Array.isArray(l)) return { error: 'bad lists' };
@@ -52,15 +63,16 @@ function validate(pack) {
     const t = clean(c && c.fileText), s = clean(c && c.singer); if (!t || !s) return { error: 'bad correction' };
     out.push({ kind: 'CORRECTION', text: t, singer: s });
   }
-  return { items: out };
+  return { items: out, source };
 }
 
-function add(db, items, now = new Date()) {
+function add(db, items, source = 'unknown', now = new Date()) {
   const ts = now.toISOString();
-  const st = db.prepare(`INSERT INTO items(kind,text,singer,count,first_seen,last_seen) VALUES(?,?,?,1,?,?)
-    ON CONFLICT(kind,text,singer) DO UPDATE SET count = count + 1, last_seen = excluded.last_seen`);
+  const st = db.prepare(`INSERT INTO items(kind,text,singer,count,first_seen,last_seen,sources) VALUES(?,?,?,1,?,?,?)
+    ON CONFLICT(kind,text,singer) DO UPDATE SET count = count + 1, last_seen = excluded.last_seen,
+      sources = CASE WHEN (',' || sources || ',') LIKE ('%,' || excluded.sources || ',%') THEN sources ELSE sources || ',' || excluded.sources END`);
   db.exec('BEGIN');
-  try { for (const i of items) st.run(i.kind, i.text, i.singer, ts, ts); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+  try { for (const i of items) st.run(i.kind, i.text, i.singer, ts, ts, source); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
   return items.length;
 }
 
@@ -77,7 +89,9 @@ function approvedPack(db) {
 }
 
 function list(db, status = 'pending', limit = 200) {
-  return db.prepare(`SELECT id,kind,text,singer,count,last_seen,status FROM items WHERE status=? ORDER BY count DESC, id LIMIT ?`).all(status, limit);
+  return db.prepare(`SELECT id,kind,text,singer,count,sources,
+      (length(sources) - length(replace(sources, ',', '')) + 1) AS distinct_sources, last_seen, status
+    FROM items WHERE status=? ORDER BY distinct_sources DESC, count DESC, id LIMIT ?`).all(status, limit);
 }
 
 function setStatus(db, ids, status) {

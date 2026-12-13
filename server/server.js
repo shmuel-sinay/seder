@@ -41,7 +41,7 @@ function createServer(db, { now = () => Date.now() } = {}) {
         let pack; try { pack = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return send(res, 400, { error: 'bad json' }); }
         const v = store.validate(pack);
         if (v.error) return send(res, 400, { error: v.error });
-        const n = store.add(db, v.items, new Date(now()));
+        const n = store.add(db, v.items, v.source, new Date(now()));
         return send(res, 200, { accepted: n });
       });
       return;

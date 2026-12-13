@@ -356,6 +356,10 @@ class ContributionTest {
         assertEquals(listOf("זמר א"), store.buildPack("1", pick).newSingers)
     }
 
+    @Test fun packJsonIdentifiesTheSendingAppForTheSharedServer() {
+        assertTrue(ContributionPack(newSingers = listOf("זמר א")).toJson().contains("\"source\": \"seder\""))
+    }
+
     @Test fun packJsonAlwaysIncludesSchemaSoServerCanValidateIt() {
         val json = ContributionPack(appVersion = "1.1.2", newSingers = listOf("זמר א")).toJson()
         assertTrue(json.contains("\"schema\": 1"), json)

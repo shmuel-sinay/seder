@@ -81,3 +81,36 @@ test('unknown routes return 404 and health works', async () => {
     assert.deepEqual(await (await fetch(base + '/health')).json(), { ok: true });
   });
 });
+
+test('shared server: same item from two apps merges into one row with both sources', async () => {
+  await withServer(async (base, db) => {
+    assert.equal((await post(base, pack({ source: 'seder' }))).status, 200);
+    assert.equal((await post(base, pack({ source: 'songsorter' }))).status, 200);
+    assert.equal((await post(base, pack({ source: 'seder' }))).status, 200);
+    const rows = store.list(db, 'pending');
+    const singer = rows.find((r) => r.kind === 'NEW_SINGER');
+    assert.equal(singer.count, 3);
+    assert.deepEqual(singer.sources.split(',').sort(), ['seder', 'songsorter']);
+    assert.equal(singer.distinct_sources, 2);
+  });
+});
+
+test('source is optional (defaults to unknown) but must be a short safe token', async () => {
+  await withServer(async (base, db) => {
+    assert.equal((await post(base, pack())).status, 200);
+    assert.equal(store.list(db, 'pending')[0].sources, 'unknown');
+    for (const bad of ['', 'א'.repeat(3), 'UPPER', 'has space', 'x'.repeat(31), '../etc', 5]) {
+      assert.equal((await post(base, pack({ source: bad }))).status, 400, String(bad));
+    }
+  });
+});
+
+test('list orders by number of distinct sources first, then count', async () => {
+  await withServer(async (base, db) => {
+    await post(base, pack({ source: 'seder', newSingers: ['זמר רק אחד'], aliases: [] }));
+    await post(base, pack({ source: 'seder', newSingers: ['זמר רק אחד'], aliases: [] }));
+    await post(base, pack({ source: 'seder', newSingers: ['זמר משותף'], aliases: [] }));
+    await post(base, pack({ source: 'songsorter', newSingers: ['זמר משותף'], aliases: [] }));
+    assert.equal(store.list(db, 'pending')[0].text, 'זמר משותף');
+  });
+});

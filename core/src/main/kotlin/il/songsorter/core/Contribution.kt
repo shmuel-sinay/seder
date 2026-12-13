@@ -17,6 +17,8 @@ import kotlinx.serialization.json.Json
 data class ContributionPack(
     val schema: Int = 1,
     val appVersion: String = "",
+    /** האפליקציה השולחת: שרת הקהילה משותף לכמה אפליקציות ומבדיל ביניהן לפי השדה הזה. */
+    val source: String = "seder",
     val newSingers: List<String> = emptyList(),
     val aliases: List<AliasEntry> = emptyList(),
     val corrections: List<Correction> = emptyList(),

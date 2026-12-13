@@ -59,7 +59,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val snapshots = SnapshotStore(app)
     private val notDuplicates = NotDuplicateStore(app)
     private val acoustic = AcousticStore(app)
-    val library = Library(app)
+    val library = Library(app, prefs.load().useCommunity)
 
     var settings by mutableStateOf(prefs.load())
         private set
@@ -76,6 +76,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var history by mutableStateOf(journals.list())
         private set
     var learned by mutableStateOf(library.learned)
+        private set
+    var communityInfo by mutableStateOf(library.community.info())
+        private set
+    var communityBusy by mutableStateOf(false)
         private set
     var hasAccess by mutableStateOf(Roots.hasAllFilesAccess())
         private set
@@ -480,4 +484,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val unknownCount: Int get() = plan?.count(Bucket.UNKNOWN) ?: 0
+
+    // ---------- רשימת זמרים מהקהילה ----------
+
+    /** מוריד את הרשימה שאושרה בשרת, רק בלחיצה. הכל נכנס "לבדיקה" ולא נוגע בזמרים מאומתים. */
+    fun updateFromCommunity() {
+        if (communityBusy || busy != Busy.None) return
+        communityBusy = true
+        viewModelScope.launch {
+            val r = withContext(Dispatchers.IO) { CommunityUpdater.fetch(getApplication()) }
+            val pack = r.pack
+            message = when {
+                pack == null -> r.error ?: "העדכון נכשל"
+                // השרת החינמי מאבד נתונים בהפעלה מחדש: רשימה ריקה לא מוחקת את מה שכבר יש
+                pack.newSingers.isEmpty() && pack.aliases.isEmpty() ->
+                    if (communityInfo != null) "השרת החזיר רשימה ריקה. נשארה הרשימה הקודמת." else "אין עדיין שמות מאושרים מהקהילה"
+                else -> {
+                    withContext(Dispatchers.IO) { library.community.save(pack); library.rebuild(settings.useCommunity) }
+                    communityInfo = library.community.info()
+                    val a = library.communityApplied
+                    buildString {
+                        append("עודכן: ${pack.newSingers.size + pack.aliases.size} שמות מהקהילה")
+                        if (a != null) append(", ${a.added} חדשים במאגר")
+                        append(". כולם יסומנו לבדיקה.")
+                        if (r.dropped > 0) append(" ${r.dropped} שמות לא תקינים דולגו.")
+                    }
+                }
+            }
+            communityBusy = false
+        }
+    }
+
+    /** מבטל את העדכון האחרון: חוזר לרשימה הקודמת, או בלי רשימה. */
+    fun undoCommunityUpdate() {
+        if (communityBusy || busy != Busy.None) return
+        library.community.undo()
+        library.rebuild(settings.useCommunity)
+        communityInfo = library.community.info()
+        message = if (communityInfo == null) "רשימת הקהילה הוסרה" else "חזרנו לרשימה הקודמת"
+    }
+
+    fun setUseCommunity(v: Boolean) {
+        if (busy != Busy.None) return
+        update { it.copy(useCommunity = v) }
+        library.rebuild(v)
+    }
 }

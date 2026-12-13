@@ -745,6 +745,20 @@ private fun MoreScreen(vm: AppViewModel) {
             Label("שיפור הזיהוי")
             Panel {
                 SwitchRow("להציע לי לשלוח לקחים אחרי סידור", "אפשר לשלוח את מה שהאפליקציה למדה מהתיקונים שלך: שמות זמרים וכינויים בלבד. שום דבר לא נשלח בלי אישור שלך.", s.askToShare) { v -> vm.update { it.copy(askToShare = v) } }
+                if (CommunityUpdater.configured) {
+                    val info = vm.communityInfo
+                    Divider()
+                    ListRow(Icons.Default.CloudDownload, if (vm.communityBusy) "מוריד..." else "עדכון שמות זמרים מהקהילה",
+                        if (info == null) "שמות שאושרו ידנית. נכנסים תמיד לבדיקה ולא משנים זמרים שכבר מוכרים."
+                        else "${info.names} שמות, עודכן ${DateFormat.getDateInstance(DateFormat.SHORT).format(Date(info.updatedAt))}. תמיד לבדיקה.",
+                        onClick = { vm.updateFromCommunity() })
+                    if (info != null) {
+                        Divider()
+                        ListRow(Icons.AutoMirrored.Filled.Undo, "ביטול העדכון האחרון", if (info.hasPrevious) "חזרה לרשימה הקודמת" else "הסרת רשימת הקהילה", onClick = { vm.undoCommunityUpdate() })
+                        Divider()
+                        SwitchRow("להשתמש ברשימת הקהילה", "כשכבוי, האפליקציה מזהה רק לפי המאגר המובנה ומה שלימדת אותה.", s.useCommunity) { v -> vm.setUseCommunity(v) }
+                    }
+                }
             }
         }
 

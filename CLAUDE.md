@@ -16,3 +16,4 @@
 - חתימה: מפתח קבוע ב-`~/.songsorter-keys` (מחוץ לריפו). בלעדיו נבנה עם מפתח debug.
 - המכשיר המחובר משותף גם לסוכן אחר (`com.flash.songsorter`): לא להפעיל פעולות מסך כשהוא בחזית.
 - חסר: שרת קהילה (המפרט ב-docs/community-api.md), מטמון אקוסטי + ForegroundService, חתימת release. הצעת הסוכן השני: מאגר זמרים של 4,831 (singers_db.json), לא נבדק רישיון ולא הורד.
+- שרת קהילה מועמד ב-Render (תוכנית חינמית, פרנקפורט): `https://seder-community.onrender.com` (שירות `seder-community`, מזהה `srv-dcf6qh3l550s7385d66g`). בלי כונן קבוע: מסד ה-SQLite נמחק בכל הפעלה מחדש, והשירות "ישן" אחרי 15 דקות. NetFree חוסם את הדומיין מהמחשב הזה, ולכן לא נבדק משם. האפליקציה עדיין לא נבנתה עם הכתובת (`-PcommunityUrl=https://seder-community.onrender.com/contributions`).
